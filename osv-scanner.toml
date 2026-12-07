@@ -1,0 +1,31 @@
+# OSV-Scanner reads this file for the lockfile next to it, and so does the
+# OpenSSF Scorecard Vulnerabilities check, which runs OSV-Scanner.
+#
+# Each entry sets aside one advisory that does not reach the extension, with
+# the reason. ignoreUntil makes the scanners report it again on that date, so
+# the entry is looked at again instead of staying by default. Remove an entry
+# once the lockfile can take the fixed version.
+#
+# The key is ignoreUntil rather than the newer effectiveUntil: OSV-Scanner
+# reads effectiveUntil only from 2.7.1, and earlier versions ignore the whole
+# file over a key they do not know.
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-02-05
+reason = "minimatch 10.2.6 comes in only through @vscode/vsce (^10.2.6), which packages the extension, and mocha (^10.2.2, also through its glob 13.0.7), which runs the end-to-end tests; the VSIX does not ship them. None of them calls escape(), the function the advisory is about; glob only re-exports it. The fix is in 11.0.8."
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-02-05
+reason = "minimatch 10.2.6 comes in only through @vscode/vsce (^10.2.6), which packages the extension, and mocha (^10.2.2, also through its glob 13.0.7), which runs the end-to-end tests; the VSIX does not ship them. The patterns they expand are their defaults and this repository's own, not input from users. The fix is in 11.0.1."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-02-05
+reason = "glob 13.0.7 comes in only through mocha 12.0.3 (^13.0.0), which runs the end-to-end tests; the VSIX does not ship it. The advisory is about the patterns in glob's ignore option, and mocha passes none to glob: it applies --ignore itself with minimatch. The fix is in 14.0.6, with no 13.x release."
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-02-05
+reason = "glob 13.0.7 comes in only through mocha 12.0.3 (^13.0.0), which runs the end-to-end tests; the VSIX does not ship it. The advisory is about absolute patterns in glob's ignore option, and mocha passes no ignore patterns to glob. The fix is in 14.0.6, with no 13.x release."
