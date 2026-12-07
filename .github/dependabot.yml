@@ -30,6 +30,16 @@ updates:
       # its floor, or when this extension needs a newer API itself.
       - dependency-name: "@types/vscode"
 
+      # @kkdev92/vscode-ext-kit 7.3.0 raised the kit's floor to VS Code 1.146,
+      # and the kit is bundled into the extension, so taking 7.3 or later means
+      # raising engines.vscode and @types/vscode to ^1.146.0 in the same change
+      # (the manifest test fails otherwise). That floor change is not being made
+      # yet, so updates stop below 7.3.0; 7.2.0 is the newest release on the
+      # current floor. Remove this entry in the change that raises the floor.
+      - dependency-name: "@kkdev92/vscode-ext-kit"
+        versions:
+          - ">=7.3.0"
+
       # @types/node majors: these types decide what Node API the code may compile
       # against, so they must not exceed the Node of the oldest VS Code this
       # extension accepts. `engines.vscode: ^1.138.0` makes that VS Code 1.138,
