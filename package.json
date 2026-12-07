@@ -280,7 +280,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@kkdev92/vscode-ext-kit": "^7.1.0",
+    "@kkdev92/vscode-ext-kit": "^7.4.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.20.7",
     "@types/vscode": "~1.138.0",
@@ -290,7 +290,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "glob": "^15.0.0",
-    "marked": "^18.3.0",
+    "marked": "^18.4.0",
     "mocha": "^12.0.3",
     "parse5": "^8.1.1",
     "rimraf": "^6.1.4",
@@ -299,7 +299,7 @@
     "vitest": "^5.0.0"
   },
   "dependencies": {
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "bundleDependencies": [
     "sharp"
