@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-14
+
+### Changed
+
+- Updated the bundled image processor and shared extension utilities. Paste commands,
+  settings and the minimum VS Code version (1.138.0) stay the same.
+
 ## [0.10.1] - 2026-11-10
 
 **On Windows, a paste waits less for PowerShell, the first paste in a window
@@ -593,7 +600,8 @@ Initial release.
   (PNG/JPEG/WebP) and quality.
 - Path validation and sanitization to keep saved files inside the workspace.
 
-[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/kkdev92/clipshot/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/kkdev92/clipshot/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/kkdev92/clipshot/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/kkdev92/clipshot/compare/v0.9.1...v0.9.2
