@@ -187,8 +187,11 @@ function toTerminalLine(text: string): string {
   // none, but one already inside the text would do the job itself — and
   // `saveDirectory` reaches the path without passing through
   // `sanitizeFileName`, which is what strips control characters everywhere
-  // else.
-  const line = text.replace(/[\r\n]+/g, ' ').trim();
+  // else. The other control characters go with it: bash and zsh submit the
+  // line on Ctrl+O as well, and a Windows terminal reads the Enter key in an
+  // escape sequence, whose 8-bit form a folder there can be named with.
+  // eslint-disable-next-line no-control-regex
+  const line = text.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').trim();
 
   // A shell splits on spaces, so a path holding one has to arrive quoted.
   // Quotes inside are not escaped, and deliberately: `sanitizeFileName`

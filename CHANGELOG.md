@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-22
+
+**Nothing in the path of a saved image runs in the terminal before you press
+Enter, and a path in a notification is always text.**
+
+A patch release: what is saved, where it is saved and what is inserted into a
+document are unchanged.
+
+### Security
+
+- **A save directory that a repository sets can no longer run a line in the
+  terminal.** ClipShot types the path of a saved image and leaves Enter to you.
+  It took line breaks out of that path, but no other control character, and those
+  can stand for Enter too: bash and zsh run the line on Ctrl+O, and a terminal on
+  Windows reads the Enter key in an escape sequence that the name of a folder can
+  hold. A workspace you trusted could set `clipshot.saveDirectory` so that the line
+  ran as soon as you pasted an image into the terminal. All control characters are
+  taken out now.
+- A save directory written as a link, `[text](target)`, is shown as text in
+  ClipShot's notifications. On Linux and macOS, where a folder can have such a
+  name, VS Code drew it as a link, and one to a `command:` ran that command when
+  you clicked it.
+
 ## [0.10.2] - 2026-12-14
 
 ### Changed
@@ -600,7 +623,8 @@ Initial release.
   (PNG/JPEG/WebP) and quality.
 - Path validation and sanitization to keep saved files inside the workspace.
 
-[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/kkdev92/clipshot/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/kkdev92/clipshot/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/kkdev92/clipshot/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/kkdev92/clipshot/compare/v0.9.2...v0.10.0
