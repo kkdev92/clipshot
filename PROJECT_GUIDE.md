@@ -243,6 +243,8 @@ Settings are checked each time they are read:
 - Numeric values are clamped to valid ranges, and a value of the wrong type falls back to the default
 - A save directory that is absolute or contains `..`, and a file name pattern with shell metacharacters, are reported as configuration warnings in the ClipShot log. They are not what keeps writes inside the workspace; the check above is
 - Each generated file name has control characters, and the characters a Windows file name cannot hold (`< > : " / \ | ? *`), removed. On Windows, a reserved name such as `CON` is prefixed
+- A path typed into the terminal has control characters removed, since a line break is not the only one that stands for Enter: bash and zsh run the line on Ctrl+O, and a terminal on Windows reads keys in escape sequences. Nothing runs until you press Enter
+- A notification shows a path as text: `[text](target)` in it is not drawn as a link, which could run a VS Code command when it is clicked
 
 ### Workspace Trust
 

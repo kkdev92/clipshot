@@ -26,6 +26,7 @@ import { COMMANDS, EXTENSION_NAME } from './core/constants';
 import { disposeGlobalClipboardManager } from './clipboard/clipboard-manager';
 import { getPasteHandler } from './keyboard/paste-handler';
 import { describeSkipShellOutcome, ensureSkipShellEntry } from './terminal/skip-shell';
+import { plainText } from './security/sanitizer';
 import { disposeGlobalTempFileManager } from './security/temp-file-manager';
 import type {
   ExtensionConfig,
@@ -169,7 +170,7 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
       if (result.success) {
         if (result.processedImage !== undefined && wants(config.notifications.level, 'success')) {
           announce(
-            context.notify.info(describeSuccess(result as Parameters<typeof describeSuccess>[0])),
+            context.notify.info(plainText(describeSuccess(result as Parameters<typeof describeSuccess>[0]))),
             logger
           );
         }
@@ -181,7 +182,7 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
         result.error !== '' &&
         wants(config.notifications.level, 'error')
       ) {
-        announce(context.notify.error(`Paste failed: ${result.error}`), logger);
+        announce(context.notify.error(plainText(`Paste failed: ${result.error}`)), logger);
       }
     },
   });

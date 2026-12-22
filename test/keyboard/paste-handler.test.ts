@@ -735,6 +735,51 @@ describe('PasteHandler', () => {
       expect(sent).toBe('"./shots rm -rf x/image_001.png"');
     });
 
+    // bash and zsh run the line on Ctrl+O as they do on Enter, and Ctrl+C or
+    // Escape starts something else. A folder on Linux or macOS can be named
+    // with any of them, and one on Windows with the last two.
+    it.each([
+      ['Ctrl+O', '\x0f'],
+      ['Ctrl+C', '\x03'],
+      ['Escape', '\x1b'],
+      ['Delete', '\x7f'],
+      ['an 8-bit control sequence', '\x9b'],
+    ])('never sends %s, which a shell acts on', async (_name, control) => {
+      const config = createMockConfig();
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, {
+        ...createMockProcessedImage(),
+        relativePath: `./shots${control}/image_001.png`,
+      });
+
+      const terminal = createMockTerminal();
+      (vscode.window as { activeTerminal?: unknown }).activeTerminal = terminal;
+
+      await handler.handlePaste(config, mockLogger, 'terminal');
+
+      expect(terminal.sendText).toHaveBeenCalledWith('"./shots /image_001.png"', false);
+    });
+
+    // The pseudo console of Windows writes a key as `CSI ... _`, and reads it
+    // back as the key when CSI is the one character U+009B too. This one is
+    // Enter, and every character of it is allowed in the name of a folder.
+    it('never sends the sequence that a Windows terminal reads as the Enter key', async () => {
+      const config = createMockConfig();
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, {
+        ...createMockProcessedImage(),
+        relativePath: './a&echo(1&\x9b13;28;13;1;0;1_/image_001.png',
+      });
+
+      const terminal = createMockTerminal();
+      (vscode.window as { activeTerminal?: unknown }).activeTerminal = terminal;
+
+      await handler.handlePaste(config, mockLogger, 'terminal');
+
+      expect(terminal.sendText).toHaveBeenCalledWith(
+        '"./a&echo(1& 13;28;13;1;0;1_/image_001.png"',
+        false
+      );
+    });
+
     // The clipboard read takes long enough for the user to move on. Each case
     // changes the terminals while it is still running.
     describe('when the terminal changes during the paste', () => {

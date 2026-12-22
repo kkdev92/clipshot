@@ -335,6 +335,35 @@ describe('extension', () => {
       );
     });
 
+    it.each(['editor', 'terminal', 'clipboard'] as const)(
+      'shows a save directory written as a link as text, for a path that went to the %s',
+      async (destination) => {
+        const written = '[here](command:workbench.action.quickOpen)';
+        stubPasteResult({
+          success: true,
+          processedImage: { ...processedImage, relativePath: `./${written}/image_001.png` },
+          destination,
+        });
+
+        await (await activateAndGetPasteCommand())();
+
+        const [message] = notifiedMessages(vscode.window.showInformationMessage);
+        // VS Code reads a link where the two brackets touch.
+        expect(message).not.toContain('](');
+        expect(message?.replaceAll('\u200B', '')).toContain(written);
+      }
+    );
+
+    it('shows an error that holds a link as text', async () => {
+      stubPasteResult({ success: false, error: 'No such folder: [here](command:workbench.action.quickOpen)' });
+
+      await (await activateAndGetPasteCommand())();
+
+      const [message] = notifiedMessages(vscode.window.showErrorMessage);
+      expect(message).not.toContain('](');
+      expect(message?.replaceAll('\u200B', '')).toContain('[here](command:workbench.action.quickOpen)');
+    });
+
     it('surfaces a failure as an error notification', async () => {
       stubPasteResult({ success: false, error: 'No image in clipboard' });
 

@@ -123,6 +123,22 @@ export function sanitizeFileName(fileName: string): string {
 }
 
 /**
+ * Keep a notification from drawing a link that is written in its text
+ *
+ * VS Code reads `[text](target)` in a notification as a link, and one to
+ * `command:` runs that command when it is clicked. The path in a message
+ * holds the save directory of the settings, which a repository can bring
+ * along. A character of no width between the two brackets leaves the text
+ * looking as it is written.
+ *
+ * @param message - The message to show
+ * @returns The message, with nothing in it to click
+ */
+export function plainText(message: string): string {
+  return message.replaceAll('](', ']\u200B(');
+}
+
+/**
  * Check if a string contains dangerous shell characters
  *
  * @param input - The string to check

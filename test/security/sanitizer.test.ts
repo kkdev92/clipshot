@@ -22,6 +22,7 @@ import {
   sanitizeDirectoryPath,
   escapeShellArg,
   sanitizeErrorMessage,
+  plainText,
   getPlatform,
 } from '../../src/security/sanitizer';
 
@@ -32,6 +33,21 @@ describe('sanitizer', () => {
    * This function normalizes platform detection to one of three supported
    * values: 'win32', 'darwin', or 'linux'. Unknown platforms default to 'linux'.
    */
+  describe('plainText', () => {
+    it('keeps the brackets of a link apart, and nothing else', () => {
+      expect(plainText('see [one](command:a) and [two](https://example.com)')).toBe(
+        'see [one]\u200B(command:a) and [two]\u200B(https://example.com)'
+      );
+    });
+
+    it.each(['Image saved: ./.clipshot/image_001.png (0.02MB, 1x1)', '[a] (b)', 'a[0], f(x)', ''])(
+      'leaves %j as it is',
+      (text) => {
+        expect(plainText(text)).toBe(text);
+      }
+    );
+  });
+
   describe('getPlatform', () => {
     it('should return a valid platform identifier', () => {
       const platform = getPlatform();
