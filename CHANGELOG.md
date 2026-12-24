@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+**ClipShot works in a remote window: it takes the image from the clipboard of
+your computer, and saves it into the workspace in the container, in WSL or on
+the machine at the other end of SSH.**
+
+### Added
+
+- Pasting in a remote window: in an editor, in the terminal and in the other
+  places. The image gets there over the connection VS Code has open. The path is
+  the one on the remote machine, so an AI tool in the terminal there can open the
+  file.
+
+### Changed
+
+- In a remote window, ClipShot runs on your own computer when it is installed
+  there. It used to run on the remote machine, which has no access to your
+  clipboard. Installed in the remote window alone, it still runs there: an image
+  can be pasted into an editor then, and in other places ClipShot says what is
+  missing.
+- In a remote window, a save directory that is a symbolic link, or is inside one,
+  is refused. An extension cannot find out where a link on the other machine
+  leads.
+- On Linux without a clipboard tool, the message says which package to install.
+
 ## [0.11.0] - 2026-12-24
 
 **In an editor, VS Code hands the image over, so a paste no longer waits for a
@@ -687,7 +712,8 @@ Initial release.
   (PNG/JPEG/WebP) and quality.
 - Path validation and sanitization to keep saved files inside the workspace.
 
-[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/kkdev92/clipshot/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kkdev92/clipshot/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/kkdev92/clipshot/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/kkdev92/clipshot/compare/v0.10.1...v0.10.2

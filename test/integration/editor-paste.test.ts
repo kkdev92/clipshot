@@ -25,7 +25,8 @@ import {
   type EditorPasteLog,
 } from '../helpers/editor-paste';
 import { VALID_GIF_BUFFER } from '../helpers/image-fixtures';
-import { defaultConfig, fileUri, openWorkspace } from '../helpers/workspace';
+import { fileUri } from '../helpers/uri';
+import { defaultConfig, openWorkspace } from '../helpers/workspace';
 
 vi.mock('../../src/clipboard/clipboard-manager', () => ({
   getClipboardManager: vi.fn(),

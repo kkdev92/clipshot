@@ -2,10 +2,10 @@
  * The text that refers to an image, for the document it goes into
  */
 
-import * as path from 'path';
 import { pathToFileURL } from 'url';
 import * as vscode from 'vscode';
 import type { ExtensionConfig, ImageFile } from '../core/types';
+import { areOnOneMachine, fromHere, relativePath } from '../image/image-file';
 
 /**
  * Resolve auto format based on language ID
@@ -39,9 +39,9 @@ export function formatReference(
 
   switch (format) {
     case 'markdown':
-      return `![${escapeMarkdownText(alt)}](${linkTarget(image, documentPathOf(document))})`;
+      return `![${escapeMarkdownText(alt)}](${linkTarget(image, document)})`;
     case 'html': {
-      const src = linkTarget(image, documentPathOf(document));
+      const src = linkTarget(image, document);
       return `<img src="${escapeHtmlAttribute(src)}" alt="${escapeHtmlAttribute(alt)}" />`;
     }
     case 'path':
@@ -68,42 +68,30 @@ export function fileUriOf(document: vscode.TextDocument): vscode.Uri {
 }
 
 /**
- * The path of the document being pasted into, when it is a file on disk
- *
- * An untitled document has no folder to be relative to, and one that is not a
- * file — a Git revision, the user settings — is not where the reference will
- * be read.
- */
-function documentPathOf(document: vscode.TextDocument | undefined): string | undefined {
-  if (document === undefined || document.isUntitled) {
-    return undefined;
-  }
-  // A remote workspace's files are paths on the remote machine, like the
-  // workspace folder the image is saved under
-  const uri = fileUriOf(document);
-  return uri.scheme === 'file' || uri.scheme === 'vscode-remote' ? uri.fsPath : undefined;
-}
-
-/**
  * Where a Markdown or HTML reference points to reach the image
  *
  * Relative to the document, which is what such a link is resolved against: a
- * path from the workspace root breaks in any file below the root. Without a
- * document on disk there is only the workspace-relative path. Between two
+ * path from the workspace root breaks in any file below the root. Between two
  * Windows drives there is no relative path at all, so the link is a file URL.
+ *
+ * Not every document is a file next to which the image can be found. An
+ * untitled one has no folder yet, a Git revision or the user settings are not
+ * where the reference will be read, and a file of this machine is out of reach
+ * of an image on a remote one. The workspace-relative path is all there is then.
  */
-function linkTarget(image: ImageFile, documentPath: string | undefined): string {
-  if (documentPath === undefined) {
+function linkTarget(image: ImageFile, document: vscode.TextDocument | undefined): string {
+  const from = document === undefined || document.isUntitled ? undefined : fileUriOf(document);
+  if (from === undefined || !areOnOneMachine(from, image.uri)) {
     return encodeLinkPath(image.relativePath);
   }
 
-  const relative = path.relative(path.dirname(documentPath), image.absolutePath);
-  if (path.isAbsolute(relative)) {
-    return pathToFileURL(image.absolutePath).href;
+  const relative = relativePath(vscode.Uri.joinPath(from, '..'), image.uri);
+  if (relative !== undefined) {
+    return encodeLinkPath(fromHere(relative));
   }
-
-  const posix = relative.split(path.sep).join('/');
-  return encodeLinkPath(posix.startsWith('../') ? posix : `./${posix}`);
+  return image.uri.scheme === 'file'
+    ? pathToFileURL(image.absolutePath).href
+    : pathToFileURL(image.uri.path, { windows: false }).href;
 }
 
 /**

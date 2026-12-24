@@ -2,6 +2,9 @@
  * Core type definitions for ClipShot extension
  */
 
+import type { Uri } from 'vscode';
+import type { Logger } from '@kkdev92/vscode-ext-kit';
+
 /**
  * Supported operating system platforms
  */
@@ -106,7 +109,6 @@ export type ResizePreset = 'ai-optimized';
  * list because turning the channel off is a thing to ask for, and it is not a
  * severity anything is ever logged at.
  */
-import type { Logger } from '@kkdev92/vscode-ext-kit';
 export type { Logger };
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'silent';
@@ -127,7 +129,9 @@ export interface ClipboardData {
  * An image file that a reference can point at
  */
 export interface ImageFile {
-  /** Absolute path of the file */
+  /** Address of the file, which can be on another machine */
+  uri: Uri;
+  /** Absolute path of the file, on the machine that has it */
   absolutePath: string;
   /** Relative path from workspace root (./path/to/file.png format) */
   relativePath: string;

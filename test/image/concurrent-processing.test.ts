@@ -10,6 +10,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import sharp from 'sharp';
+import { fileUri } from '../helpers/uri';
 
 describe('Saving while Sharp is loading', () => {
   it('converts every image, not only the one that started the import', async () => {
@@ -24,7 +25,7 @@ describe('Saving while Sharp is loading', () => {
 
       const results = await Promise.all(
         Array.from({ length: 4 }, () =>
-          new ImageProcessor(root).processAndSave(png, '.clipshot', 'image_${seq3}', {
+          new ImageProcessor(fileUri(root)).processAndSave(png, '.clipshot', 'image_${seq3}', {
             format: 'jpeg',
             jpegQuality: 80,
             webpQuality: 80,

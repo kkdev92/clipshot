@@ -9,7 +9,7 @@ describe('PathGenerator', () => {
   let generator: PathGenerator;
 
   beforeEach(() => {
-    generator = new PathGenerator('/workspace');
+    generator = new PathGenerator();
     clearSequenceCache();
   });
 
@@ -156,32 +156,6 @@ describe('PathGenerator', () => {
       // 66 kanji are 198 bytes, and "_1" needs 2 of the 200
       expect(result).toBe('画'.repeat(66) + '_1.png');
       expect(withNameSuffix('画'.repeat(66) + '.png', 10)).toBe('画'.repeat(65) + '_10.png');
-    });
-  });
-
-  describe('generateSavePath', () => {
-    it('should create full path', () => {
-      const result = generator.generateSavePath('.claude-images', 'test.png');
-      expect(result).toContain('.claude-images');
-      expect(result).toContain('test.png');
-    });
-
-    it('should normalize path separators', () => {
-      const result = generator.generateSavePath('path\\to\\dir', 'test.png');
-      // Path should be normalized
-      expect(result).toBeTruthy();
-    });
-  });
-
-  describe('generateRelativePath', () => {
-    it('should create relative path with ./ prefix', () => {
-      const result = generator.generateRelativePath('/workspace/images/test.png');
-      expect(result).toBe('./images/test.png');
-    });
-
-    it('should handle root level files', () => {
-      const result = generator.generateRelativePath('/workspace/test.png');
-      expect(result).toBe('./test.png');
     });
   });
 

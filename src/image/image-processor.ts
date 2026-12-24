@@ -5,7 +5,7 @@
  * with Sharp only to convert it, to resize it, or to compress it better.
  */
 
-import * as path from 'path';
+import * as vscode from 'vscode';
 import type {
   ImageFormat,
   ProcessedImage,
@@ -16,9 +16,11 @@ import type {
 } from '../core/types';
 import { ImageProcessingError, FileSizeLimitError, toErrorFields } from '../core/errors';
 import { detectImageFormat, type DetectedFormat } from './image-format';
+import { toImageFile } from './image-file';
 import { PathGenerator } from './path-generator';
 import { FileWriter } from './file-writer';
 import { isFastCompressedPng, readPngDimensions, stripPng } from './png';
+import { writeRemoteFile } from './remote-file';
 
 // Sharp is dynamically imported to handle cases where it's not available
 
@@ -172,13 +174,16 @@ function exceedsBounds(size: ImageDimensions, options: ImageProcessorOptions): b
  * Image processor class
  */
 export class ImageProcessor {
-  private readonly pathGenerator: PathGenerator;
-  private readonly fileWriter: FileWriter;
+  private readonly folder: vscode.Uri;
+  private readonly pathGenerator = new PathGenerator();
   private readonly logger?: Logger;
 
-  constructor(workspaceRoot: string, logger?: Logger) {
-    this.pathGenerator = new PathGenerator(workspaceRoot);
-    this.fileWriter = new FileWriter(workspaceRoot);
+  /**
+   * @param folder - The workspace folder that images are saved in
+   * @param logger - Logger instance
+   */
+  constructor(folder: vscode.Uri, logger?: Logger) {
+    this.folder = folder;
     this.logger = logger;
   }
 
@@ -232,30 +237,31 @@ export class ImageProcessor {
       options.sequenceDigits
     );
 
-    // Generate save path
-    const savePath = this.pathGenerator.generateSavePath(saveDirectory, fileNames(0));
-
     // Write the file, under the first of the names that is free
-    const writeResult = await this.fileWriter.writeAtomic(savePath, processedBuffer, {
-      nextName: fileNames,
-    });
-
-    // Generate relative path
-    const relativePath = this.pathGenerator.generateRelativePath(writeResult.absolutePath);
+    const directory = saveDirectory.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const target = vscode.Uri.joinPath(this.folder, directory, fileNames(0));
+    const file = toImageFile(await this.write(target, processedBuffer, fileNames), this.folder);
 
     this.logger?.debug('Image file written', {
-      path: relativePath,
-      size: writeResult.fileSize,
+      path: file.relativePath,
+      size: processedBuffer.length,
     });
 
-    return {
-      absolutePath: writeResult.absolutePath,
-      relativePath,
-      fileName: path.basename(writeResult.absolutePath),
-      fileSize: writeResult.fileSize,
-      format,
-      dimensions,
-    };
+    return { ...file, fileSize: processedBuffer.length, format, dimensions };
+  }
+
+  /** @returns The address the image was written to */
+  private async write(
+    target: vscode.Uri,
+    data: Buffer,
+    nextName: (attempt: number) => string
+  ): Promise<vscode.Uri> {
+    if (this.folder.scheme !== 'file') {
+      return writeRemoteFile(this.folder, target, data, nextName);
+    }
+    const writer = new FileWriter(this.folder.fsPath);
+    const { absolutePath } = await writer.writeAtomic(target.fsPath, data, { nextName });
+    return vscode.Uri.file(absolutePath);
   }
 
   /**
@@ -535,19 +541,5 @@ export class ImageProcessor {
   async isSharpAvailable(): Promise<boolean> {
     const sharp = await loadSharp();
     return sharp !== null;
-  }
-
-  /**
-   * Get the path generator
-   */
-  getPathGenerator(): PathGenerator {
-    return this.pathGenerator;
-  }
-
-  /**
-   * Get the file writer
-   */
-  getFileWriter(): FileWriter {
-    return this.fileWriter;
   }
 }

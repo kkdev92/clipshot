@@ -23,7 +23,8 @@ import { clearSequenceCache } from '../../src/image/path-generator';
 import { PasteHandler } from '../../src/keyboard/paste-handler';
 import { getClipboardManager } from '../../src/clipboard/clipboard-manager';
 import { createDocument, installEditorPaste } from '../helpers/editor-paste';
-import { defaultConfig, fileUri, openWorkspace } from '../helpers/workspace';
+import { fileUri } from '../helpers/uri';
+import { defaultConfig, openWorkspace } from '../helpers/workspace';
 
 vi.mock('../../src/clipboard/clipboard-manager', () => ({
   getClipboardManager: vi.fn(),

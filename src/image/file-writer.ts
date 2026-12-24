@@ -14,7 +14,7 @@ import { withNameSuffix } from './path-generator';
 /**
  * How many names one write tries before it gives up
  */
-const MAX_NAME_ATTEMPTS = 10_000;
+export const MAX_NAME_ATTEMPTS = 10_000;
 
 /**
  * Options for atomic write

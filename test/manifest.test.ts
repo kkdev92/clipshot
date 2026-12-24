@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { assertManifestMatches } from '@kkdev92/vscode-ext-kit/testing';
 import { describe, expect, it } from 'vitest';
 
+import { MARKETPLACE_ID } from '../src/core/constants';
 import { EnableInTerminal, PasteImage } from '../src/extension';
 import { Settings } from '../src/config/schema';
 
@@ -92,6 +93,16 @@ describe('package.json', () => {
       commands: [PasteImage, EnableInTerminal],
       engines: true,
     });
+  });
+
+  it('asks to run next to the clipboard, which is not where a remote workspace is', () => {
+    const { extensionKind } = manifest as { extensionKind?: unknown };
+    expect(extensionKind).toEqual(['ui', 'workspace']);
+  });
+
+  it('is known to VS Code by the name src looks itself up with', () => {
+    const { publisher, name } = manifest as { publisher: string; name: string };
+    expect(`${publisher}.${name}`).toBe(MARKETPLACE_ID);
   });
 
   it('says that it runs in the Agents window', () => {
