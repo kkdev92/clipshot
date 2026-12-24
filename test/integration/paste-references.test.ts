@@ -22,7 +22,8 @@ import { DEFAULTS } from '../../src/core/constants';
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { PasteHandler } from '../../src/keyboard/paste-handler';
 import { getClipboardManager } from '../../src/clipboard/clipboard-manager';
-import { createDocument, installEditorPaste } from '../helpers/editor-paste';
+import { createDocument, createEditor } from '../helpers/document';
+import { installEditorPaste } from '../helpers/editor-paste';
 import { fileUri } from '../helpers/uri';
 import { defaultConfig, openWorkspace } from '../helpers/workspace';
 
@@ -72,16 +73,8 @@ describe.each(['VS Code', 'a clipboard tool'])('Paste references, with the image
       content: { files: [{ mimeType: 'image/png', data: picture }] },
       document: route === 'VS Code' ? document : undefined,
     });
-    const inserted = log.inserted;
-    (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = {
-      document,
-      selections: [{ isEmpty: true, active: { line: 0, character: 0 } }],
-      edit: vi.fn((build: (builder: { insert: (at: unknown, text: string) => void }) => void) => {
-        build({ insert: (_at, text) => inserted.push(text) });
-        (document as { version: number }).version += 1;
-        return Promise.resolve(true);
-      }),
-    };
+    const editor = createEditor(document);
+    (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = editor;
 
     const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
 
@@ -89,7 +82,7 @@ describe.each(['VS Code', 'a clipboard tool'])('Paste references, with the image
 
     expect(result.success).toBe(true);
     expect(result.destination).toBe('editor');
-    expect(inserted).toEqual([result.insertedText]);
+    expect([...log.inserted, ...editor.typed]).toEqual([result.insertedText]);
     return result.insertedText!;
   }
 

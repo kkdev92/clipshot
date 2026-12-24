@@ -9,6 +9,9 @@
  * - Automatically reads dependencies from package.json
  * - Verifies bundleDependencies matches dependencies
  * - Checks all required modules exist in VSIX
+ * - Checks the files the manifest names, and its texts in other languages
+ * - Checks that every package in the VSIX is in THIRD_PARTY_LICENSES.md, and
+ *   that the license texts it links to are there
  * - Supports platform-specific VSIX verification
  *
  * Usage:
@@ -198,6 +201,74 @@ function verifyModulesInVsix(extractDir, pkg) {
   return errors;
 }
 
+function verifyManifestFiles(extractDir, pkg) {
+  const extensionDir = join(extractDir, 'extension');
+  const errors = [];
+
+  console.log('\nVerifying the files of the manifest...\n');
+
+  // VS Code shows the keys of the texts when package.nls.json is missing, and
+  // English when one of the others is. Neither is reported anywhere.
+  const translations = readdirSync(projectRoot).filter(f => /^package\.nls(\.[\w-]+)?\.json$/.test(f));
+  const bundles = readdirSync(join(projectRoot, pkg.l10n)).map(f => join(pkg.l10n, f));
+
+  for (const file of [pkg.main, pkg.icon, ...translations, ...bundles]) {
+    if (existsSync(join(extensionDir, file))) {
+      console.log(`  ✓ ${file}`);
+    } else {
+      console.log(`  ✗ ${file}: MISSING`);
+      errors.push(`Missing file in VSIX: ${file}`);
+    }
+  }
+
+  return errors;
+}
+
+function verifyNotices(extractDir) {
+  const extensionDir = join(extractDir, 'extension');
+  const notices = readFileSync(join(extensionDir, 'THIRD_PARTY_LICENSES.md'), 'utf-8');
+  // The names in the first column, as links or as code
+  const listed = new Set([...notices.matchAll(/^\| [[`]([^\]`]+)/gm)].map(([, name]) => name));
+  const modulesDir = join(extensionDir, 'node_modules');
+  const errors = [];
+
+  console.log('\nVerifying the license notices...\n');
+
+  const packages = readdirSync(modulesDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+    .flatMap(({ name }) =>
+      name.startsWith('@') ? readdirSync(join(modulesDir, name)).map(inner => `${name}/${inner}`) : [name]
+    );
+
+  for (const name of packages) {
+    // The packages of sharp for one platform are in the list as a group. The one
+    // for WebAssembly has other licenses, and an entry of its own. npm 10 installs
+    // it and npm 11 does not, so a package built with npm 11 lacks it.
+    if (listed.has(name.replace(/^(@img\/sharp-libvips|@img\/sharp)-(?!wasm32$).+$/, '$1-*'))) {
+      console.log(`  ✓ ${name}`);
+    } else {
+      console.log(`  ✗ ${name}: NOT LISTED`);
+      errors.push(`Package without an entry in THIRD_PARTY_LICENSES.md: ${name}`);
+    }
+  }
+
+  // The LGPL asks for a copy of itself and of the GPL next to the library
+  const texts = [...notices.matchAll(/\]\((third-party\/[^)]+\.txt)\)/g)].map(([, file]) => file);
+  if (texts.length === 0) {
+    errors.push('THIRD_PARTY_LICENSES.md links to no license text in third-party/');
+  }
+  for (const file of texts) {
+    if (existsSync(join(extensionDir, file))) {
+      console.log(`  ✓ ${file}`);
+    } else {
+      console.log(`  ✗ ${file}: MISSING`);
+      errors.push(`Missing license text in VSIX: ${file}`);
+    }
+  }
+
+  return errors;
+}
+
 function testSharpLoad(extractDir) {
   console.log('\nTesting sharp module load...\n');
 
@@ -260,7 +331,13 @@ async function main() {
     const moduleErrors = verifyModulesInVsix(extractDir, pkg);
     allErrors.push(...moduleErrors);
 
-    // Step 4: Test sharp load (if sharp is a dependency)
+    // Step 4: Verify the files the manifest names
+    allErrors.push(...verifyManifestFiles(extractDir, pkg));
+
+    // Step 5: Verify the license notices
+    allErrors.push(...verifyNotices(extractDir));
+
+    // Step 6: Test sharp load (if sharp is a dependency)
     if (Object.keys(pkg.dependencies || {}).includes('sharp')) {
       const loadResult = testSharpLoad(extractDir);
       if (!loadResult.success) {

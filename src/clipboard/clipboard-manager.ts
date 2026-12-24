@@ -2,6 +2,7 @@
  * Clipboard manager - factory for platform-specific providers
  */
 
+import * as vscode from 'vscode';
 import type { ClipboardData, Platform, Logger } from '../core/types';
 import { PlatformNotSupportedError, ClipboardError, toErrorFields } from '../core/errors';
 import { getPlatform } from '../security/sanitizer';
@@ -113,8 +114,10 @@ export class ClipboardManager {
       throw new ClipboardError(
         `Clipboard provider not available on ${this.platform}`,
         this.platform === 'linux'
-          ? 'No clipboard tool was found. Install wl-clipboard (Wayland) or xclip (X11)'
-          : 'Clipboard access is not available'
+          ? vscode.l10n.t(
+              'No clipboard tool was found. Install wl-clipboard (Wayland) or xclip (X11)'
+            )
+          : vscode.l10n.t('Clipboard access is not available')
       );
     }
 

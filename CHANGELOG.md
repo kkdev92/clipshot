@@ -7,7 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.12.0] - 2026-12-24
+## [0.13.0] - 2026-12-25
+
+**Every document gets a reference of its own kind, images go into the folders you
+want, and what a paste leaves behind can be cleaned up.**
+
+### Added
+
+- References for AsciiDoc, reStructuredText, LaTeX and Typst, and the ones of
+  Markdown in MDX, Quarto, R Markdown and VS Code's prompt and instruction files.
+- `clipshot.insert.template`, for a text of your own. It can contain the path,
+  the alternative text and the size of the image.
+- In a reference that you have started, as in <code>![Overview]&#40;</code>, only the path is
+  inserted. Text that is selected becomes the alternative text of the image that
+  takes its place. And with `clipshot.insert.selectAlt`, the alternative text is
+  selected after a paste, for you to type over it.
+- Variables for the document in `clipshot.saveDirectory` and in
+  `clipshot.fileName.pattern`. With `${documentRelativeDirName}/images`, an image
+  goes into a folder next to the document. The names are those of
+  `markdown.copyFiles.destination` in VS Code.
+- `clipshot.terminal.saveDirectory`, a folder for what is pasted into the
+  terminal. Screenshots for an AI tool can stay out of Git with it, while the
+  images of your documents are in there.
+- An **Undo** button in the notification for an image in a document. It takes the
+  reference out and moves the image to the trash, also after you have typed
+  something else.
+- **ClipShot: Find Unused Images**, which lists the images that no file in the
+  workspace mentions, and moves the ones you choose to the trash.
+- **Paste Image** in the context menus of the terminal and of documents that have
+  a syntax for images.
+- `clipshot.output.webpLossless`, for WebP that keeps every pixel as it is, and
+  `clipshot.output.pngPalette`, for PNG with 256 colors where that makes the file
+  smaller.
+- The presets `compact`, `standard` and `detail` in `clipshot.resize.preset`.
+- Messages, commands and settings in Japanese, when that is the display language
+  of VS Code.
+
+### Changed
+
+- The name on the Marketplace and in the Extensions view is **ClipShot - Paste
+  Image**. The commands, the settings and the identifier, `kkdev92.clipshot`, keep
+  theirs.
+- Every setting can be set for a language and for a folder of the workspace.
+- In a window without a folder, an image is saved next to the document it is
+  pasted into. It used to be refused there.
+- In a workspace with several folders, what is pasted into the terminal goes into
+  the one that the shell is in. It used to go into the first one.
+- `clipshot.limits.maxFileSizeMB` is about the file that is saved. A large image
+  that is small enough after resizing and conversion used to be refused.
+- The settings are in sections, with a description for each value.
+- `THIRD_PARTY_LICENSES.md` lists every package that ClipShot comes with.
+
+### Fixed
+
+- The path typed into the terminal starts from the folder that the shell is in,
+  where VS Code knows it. It used to start from the workspace folder, and led
+  nowhere once you had gone to another one.
+- The numbers in the names of images that are pasted together no longer start
+  again when a second ends in the middle of the paste.
+- The texts of the LGPL and the GPL, which apply to the image library that
+  ClipShot comes with, are in the package. It only had links to them.
+
+## [0.12.0] - 2026-12-25
 
 **ClipShot works in a remote window: it takes the image from the clipboard of
 your computer, and saves it into the workspace in the container, in WSL or on
@@ -712,7 +773,8 @@ Initial release.
   (PNG/JPEG/WebP) and quality.
 - Path validation and sanitization to keep saved files inside the workspace.
 
-[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/kkdev92/clipshot/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kkdev92/clipshot/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kkdev92/clipshot/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/kkdev92/clipshot/compare/v0.10.2...v0.10.3

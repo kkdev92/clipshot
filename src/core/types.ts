@@ -26,7 +26,18 @@ export type SavedFormat = ImageFormat | 'gif' | 'svg' | 'avif' | 'bmp' | 'ico';
 /**
  * Insert text format
  */
-export type InsertFormat = 'auto' | 'path' | 'markdown' | 'html';
+export type InsertFormat = 'auto' | 'path' | ReferenceFormat;
+
+/**
+ * Formats that a document can refer to an image in
+ */
+export type ReferenceFormat =
+  | 'markdown'
+  | 'html'
+  | 'asciidoc'
+  | 'restructuredtext'
+  | 'latex'
+  | 'typst';
 
 /**
  * Alt text source
@@ -55,14 +66,18 @@ export type NotificationLevel = 'all' | 'errors' | 'none';
 export type PasteSurface = 'editor' | 'terminal' | 'other';
 
 /**
- * What the shortcut does in an editor when there is no image to paste.
+ * What the command does when there is no image to paste.
  *
  * `preview` is what `Ctrl+Shift+V` does in a Markdown document without
  * ClipShot. It arrives from the keybinding for those documents, because only a
  * press of that key stands for it: the same command from the Command Palette,
  * or on another key, does not.
+ *
+ * `tell` is for the menus. The shortcut stands in for the ordinary paste; an
+ * entry that says "Paste Image" does not, and is next to the one that does. It
+ * also means the image where there is text as well.
  */
-export type NoImageAction = 'paste' | 'preview';
+export type NoImageAction = 'paste' | 'preview' | 'tell';
 
 /**
  * What `clipshot.terminal.target` does on the terminal surface.
@@ -76,7 +91,7 @@ export type TerminalTarget = 'terminal' | 'clipboard';
 /**
  * How the path gets into the terminal.
  *
- * - `type`: the path from the workspace folder, as if it was typed
+ * - `type`: a relative path, as if it was typed
  * - `paste`: the full path, marked as a paste. A command-line AI tool takes
  *   that for the image itself and attaches it
  * - `auto`: `paste` while such a tool runs in the terminal, else `type`
@@ -98,7 +113,7 @@ export type ResizeMode = 'off' | 'fit';
 /**
  * Resize preset
  */
-export type ResizePreset = 'ai-optimized';
+export type ResizePreset = 'ai-optimized' | 'compact' | 'standard' | 'detail';
 
 /**
  * The logger is the framework's; the level is ours.
@@ -174,6 +189,8 @@ export interface ExtensionConfig {
     format: ImageFormat;
     jpegQuality: number;
     webpQuality: number;
+    webpLossless: boolean;
+    pngPalette: boolean;
   };
   resize: {
     mode: ResizeMode;
@@ -183,8 +200,11 @@ export interface ExtensionConfig {
   };
   insert: {
     format: InsertFormat;
+    /** `null` for none: the setting is empty then. */
+    template: string | null;
     altSource: AltSource;
     altLiteral: string;
+    selectAlt: boolean;
   };
   limits: {
     maxFileSizeMB: number;
@@ -196,6 +216,8 @@ export interface ExtensionConfig {
     registerShortcut: boolean;
     target: TerminalTarget;
     delivery: TerminalDelivery;
+    /** `null` for the one all images go into: the setting is empty then. */
+    saveDirectory: string | null;
   };
 }
 
@@ -228,6 +250,20 @@ export interface SkippedImages {
 }
 
 /**
+ * What a paste into a document has left behind, to take it back by
+ */
+export interface PasteTrace {
+  /** The document, or the cell of a notebook */
+  document: Uri;
+  /** The text that went in, at each cursor */
+  text: string;
+  /** What was there before, from the top of the document down */
+  replaced: readonly string[];
+  /** The images that were saved for it */
+  saved: readonly ProcessedImage[];
+}
+
+/**
  * Paste operation result
  */
 export interface PasteResult {
@@ -248,5 +284,7 @@ export interface PasteResult {
    * different to say about each of the three.
    */
   destination?: PasteDestination;
+  /** There when images were saved and their text went into a document */
+  trace?: PasteTrace;
   error?: string;
 }

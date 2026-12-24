@@ -74,8 +74,12 @@ src/
 ├── editor/               # Pasting through VS Code, and the images it hands over
 ├── clipboard/            # Clipboard tools, for where VS Code hands over nothing
 ├── image/                # Image processing, and saving on this machine or a remote one
-├── document/             # The text that refers to an image
-└── terminal/             # Getting the path, and the shortcut, into the terminal
+├── document/             # The text that refers to an image, and taking it out again
+├── terminal/             # Getting the path, and the shortcut, into the terminal
+└── cleanup/              # Finding the images that no file mentions any more
+
+l10n/                     # What `src` says to the user, in Japanese
+package.nls.json          # The texts of `package.json`, and in package.nls.ja.json in Japanese
 ```
 
 ## Development Workflow
@@ -154,6 +158,18 @@ Follow conventional commit format:
 - Include user-friendly messages
 - Log technical details for debugging
 
+### Texts for the User
+
+Everything a user reads is in English and in Japanese:
+
+- In `src`, write the English text in place: `vscode.l10n.t('Paste failed: {0}', reason)`. The Japanese one goes into `l10n/bundle.l10n.ja.json`, with the English text as its key
+- In `package.json`, write `%key%`. The texts are in `package.nls.json` and `package.nls.ja.json`
+- Make a whole sentence of every case. One that is put together from parts cannot be translated
+- The log is in English in every language, so that an excerpt in a report can be read by anyone
+
+`test/l10n.test.ts` fails when a translation is missing, is left over, or lacks a
+placeholder.
+
 ### Testing
 
 - Write unit tests for all new functionality
@@ -169,6 +185,14 @@ To add support for a new platform:
 3. Add platform detection in `clipboard-manager.ts`
 4. Add appropriate tests
 5. Update documentation
+
+## Adding a Document Format
+
+1. Add its name to `ReferenceFormat` in `src/core/types.ts` and to `insert.format` in `src/config/schema.ts`, and how it writes a reference to `FORMATS` in `src/document/formats.ts`
+2. Name the languages that use it by default in `FORMAT_OF_LANGUAGE` there
+3. Add the languages to the `when` clause of the entry in `editor/context` in `package.json`, and the format to `clipshot.insert.format`, with its description in both languages
+4. Add cases to `test/document/`, among them a path with a space, and an alternative text with the characters that end it
+5. Update the table in the README
 
 ## License
 
@@ -218,7 +242,7 @@ execFile('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded]);
 
 ### Path Traversal Prevention
 
-- The saved image, and every folder created for it, is checked to be inside the workspace before it is written
+- The saved image, and every folder created for it, is checked to be inside the workspace before it is written. In a window without a workspace folder, the folder of the document takes its place
 - `realpath()` resolves symbolic links in the part of the path that already exists, so a link cannot lead the image outside the workspace
 - A save directory that leads outside the workspace, through `..` or otherwise, is refused when the image is saved. One whose `..` stays inside the workspace resolves to the folder it names
 - In a remote window the workspace is reached through `vscode.workspace.fs`, which tells that something is a symbolic link but not where it leads. A save directory with a link on the way to it is refused there (`src/image/remote-file.ts`)
@@ -233,6 +257,13 @@ if (relative.startsWith('..') || path.isAbsolute(relative)) {
 }
 ```
 
+### Deleting Images
+
+- A paste that is taken back deletes the images it has saved and no other, and only if the document does not mention them any more
+- The list of unused images starts with nothing selected, and nothing is deleted that is not selected in it
+- That list has no image from outside the workspace folder, whatever the save directory says, and none that is reached through a symbolic link
+- A file goes to the trash. Where there is none, the list asks before it deletes for good, and taking a paste back deletes only what is still the file that was saved
+
 ### Secure Temporary Files
 
 - Cryptographically random file names (`crypto.randomBytes`)
@@ -245,6 +276,7 @@ if (relative.startsWith('..') || path.isAbsolute(relative)) {
 Settings are checked each time they are read:
 - Numeric values are clamped to valid ranges, and a value of the wrong type falls back to the default
 - A save directory that is absolute or contains `..`, and a file name pattern with shell metacharacters, are reported as configuration warnings in the ClipShot log. They are not what keeps writes inside the workspace; the check above is
+- A save directory with a variable that ClipShot does not know is refused, before there is a folder with `${` in its name
 - Each generated file name has control characters, and the characters a Windows file name cannot hold (`< > : " / \ | ? *`), removed. On Windows, a reserved name such as `CON` is prefixed
 - A path typed into the terminal has control characters removed, since a line break is not the only one that stands for Enter: bash and zsh run the line on Ctrl+O, and a terminal on Windows reads keys in escape sequences. Nothing runs until you press Enter
 - A notification shows a path as text: `[text](target)` in it is not drawn as a link, which could run a VS Code command when it is clicked

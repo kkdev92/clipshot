@@ -29,6 +29,36 @@ export interface ClipboardContent {
   readonly files?: readonly ClipboardFile[];
 }
 
+/** The part of `SnippetString` that the extension uses. */
+class SnippetString {
+  value = '';
+  private stops = 0;
+
+  appendText(text: string): this {
+    this.value += escapeSnippet(text);
+    return this;
+  }
+
+  appendPlaceholder(text: string): this {
+    this.stops += 1;
+    this.value += `\${${String(this.stops)}:${escapeSnippet(text)}}`;
+    return this;
+  }
+}
+
+function escapeSnippet(text: string): string {
+  return text.replace(/[$}\\]/g, '\\$&');
+}
+
+/** What is in the document once a snippet has been inserted. */
+function textOf(insertText: string | vscodeTypes.SnippetString): string {
+  return typeof insertText === 'string'
+    ? insertText
+    : insertText.value
+        .replace(/\$\{\d+:((?:\\.|[^\\}])*)\}/g, '$1')
+        .replace(/\\([$}\\])/g, '$1');
+}
+
 /** What the mock of `vscode` needs besides what the kit puts there. */
 export function addPasteApi<T extends object>(vscode: T): T {
   class DocumentDropOrPasteEditKind {
@@ -40,7 +70,7 @@ export function addPasteApi<T extends object>(vscode: T): T {
   }
   class DocumentPasteEdit {
     constructor(
-      readonly insertText: string,
+      readonly insertText: string | SnippetString,
       readonly title: string,
       readonly kind: DocumentDropOrPasteEditKind
     ) {}
@@ -51,6 +81,7 @@ export function addPasteApi<T extends object>(vscode: T): T {
   });
   Object.assign(mock.workspace, { notebookDocuments: [] });
   return Object.assign(vscode, {
+    SnippetString,
     DocumentDropOrPasteEditKind,
     DocumentPasteEdit,
     DocumentPasteTriggerKind: { Automatic: 0, PasteAs: 1 },
@@ -97,19 +128,12 @@ export function createDataTransfer(
   } as unknown as vscodeTypes.DataTransfer;
 }
 
-/** A document that takes a paste. */
-export function createDocument(
-  uri: vscodeTypes.Uri,
-  languageId: string,
-  isUntitled = false
-): vscodeTypes.TextDocument {
-  return { uri, languageId, isUntitled, version: 1 } as vscodeTypes.TextDocument;
-}
-
 export interface EditorPasteOptions {
   readonly content: ClipboardContent;
   /** The document with the cursor in it. Without one, no editor takes a paste. */
   readonly document?: vscodeTypes.TextDocument | undefined;
+  /** Where the cursors in it are (default: at its start). */
+  readonly ranges?: readonly vscodeTypes.Range[];
   /** Something the user does while the paste is running, which ends it. */
   readonly interruption?: () => void;
   /**
@@ -126,6 +150,8 @@ export interface EditorPasteOptions {
 export interface EditorPasteLog {
   /** What VS Code put into the document. */
   readonly inserted: string[];
+  /** The last of them as a snippet, if it was handed over as one. */
+  snippet?: string;
   /** The commands that were run, in order. */
   readonly commands: string[];
 }
@@ -148,10 +174,12 @@ function ranksFirst(selector: vscodeTypes.DocumentSelector): boolean {
 export async function installEditorPaste({
   content,
   document,
+  ranges,
   interruption,
   lateBy,
 }: EditorPasteOptions): Promise<EditorPasteLog> {
   const vscode = await import('vscode');
+  const cursors = ranges ?? [new vscode.Range(0, 0, 0, 0)];
   const log: EditorPasteLog = { inserted: [], commands: [] };
 
   const live = <A extends unknown[]>(registrar: (...args: never[]) => vscodeTypes.Disposable): A[] => {
@@ -180,7 +208,7 @@ export async function installEditorPaste({
     const [registration] = live<Registration>(vscode.languages.registerDocumentPasteEditProvider);
     const answer = registration?.[1].provideDocumentPasteEdits?.(
       document,
-      [],
+      cursors,
       createDataTransfer(content),
       { triggerKind: vscode.DocumentPasteTriggerKind.Automatic, only: undefined },
       {} as vscodeTypes.CancellationToken
@@ -191,7 +219,7 @@ export async function installEditorPaste({
     }
     const [edit] = (await answer) ?? [];
     const isFirst = registration !== undefined && (!isMarkdown || ranksFirst(registration[0]));
-    const text = edit !== undefined && isFirst ? (edit.insertText as string) : own;
+    const text = edit !== undefined && isFirst ? textOf(edit.insertText) : own;
     if (text !== '') {
       insert(text);
     }
@@ -220,7 +248,7 @@ export async function installEditorPaste({
     const answer = Promise.resolve(
       provider.provideDocumentPasteEdits(
         document,
-        [],
+        cursors,
         createDataTransfer(content, () => isOver),
         { triggerKind: vscode.DocumentPasteTriggerKind.PasteAs, only: undefined },
         {} as vscodeTypes.CancellationToken
@@ -234,9 +262,12 @@ export async function installEditorPaste({
     }
 
     const [edit] = (await answer) ?? [];
-    const text = edit?.insertText as string | undefined;
+    const text = edit === undefined ? '' : textOf(edit.insertText);
+    if (edit !== undefined && typeof edit.insertText !== 'string') {
+      log.snippet = edit.insertText.value;
+    }
     // An empty edit leaves the document as it is, a selection included
-    if (text !== undefined && text !== '') {
+    if (text !== '') {
       insert(text);
     }
   };

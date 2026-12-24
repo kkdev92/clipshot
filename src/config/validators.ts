@@ -8,12 +8,23 @@ import { checkRelativePath } from '@kkdev92/vscode-ext-kit';
 import type { ValidationResult, ExtensionConfig, DeepPartial } from '../core/types';
 import {
   LIMITS,
-  VALID_PATTERN_TOKENS,
-  PATTERN_TOKENS,
+  VARIABLE,
+  TIME_VARIABLES,
+  DOCUMENT_VARIABLES,
+  FOLDER_VARIABLES,
+  SEQUENCE_TOKEN,
   DANGEROUS_SHELL_CHARS,
   VALID_RESIZE_MODES,
   RESIZE_PRESETS,
 } from '../core/constants';
+
+/** The variables with one of these names, as they are written: `${yyyy}` */
+function written(names: readonly string[]): readonly string[] {
+  return names.map((name) => `\${${name}}`);
+}
+
+const FILE_NAME_TOKENS = written([...TIME_VARIABLES, ...DOCUMENT_VARIABLES]);
+const SAVE_DIRECTORY_VARIABLES = [...FILE_NAME_TOKENS, ...written(FOLDER_VARIABLES)];
 
 /**
  * Validate the saveDirectory setting
@@ -38,8 +49,14 @@ export function validateSaveDirectory(value: string): ValidationResult {
     errors.push('Save directory cannot contain parent directory references (..)');
   }
 
-  // Check for dangerous characters
-  if (DANGEROUS_SHELL_CHARS.test(value)) {
+  for (const variable of value.match(VARIABLE) ?? []) {
+    if (!SAVE_DIRECTORY_VARIABLES.includes(variable)) {
+      errors.push(`Unknown variable in save directory: ${variable}`);
+    }
+  }
+
+  // Check for dangerous characters outside of variables
+  if (DANGEROUS_SHELL_CHARS.test(value.replace(VARIABLE, ''))) {
     errors.push('Save directory contains invalid characters');
   }
 
@@ -75,12 +92,12 @@ export function validateFileNamePattern(value: string): ValidationResult {
   // Validate each token
   for (const token of tokenMatches) {
     // Check if it's a valid fixed token
-    if (VALID_PATTERN_TOKENS.includes(token as typeof VALID_PATTERN_TOKENS[number])) {
+    if (FILE_NAME_TOKENS.includes(token)) {
       continue;
     }
 
     // Check if it's a valid sequence token
-    if (PATTERN_TOKENS.SEQUENCE.test(token)) {
+    if (SEQUENCE_TOKEN.test(token)) {
       // Extract the digit count
       const match = token.match(/\$\{seq(\d+)\}/);
       if (match !== null && match[1] !== undefined && match[1] !== '') {
@@ -105,8 +122,8 @@ export function validateFileNamePattern(value: string): ValidationResult {
   }
 
   // Check that pattern contains at least one time-based token (for uniqueness)
-  const hasTimeToken = VALID_PATTERN_TOKENS.some((token) => value.includes(token));
-  const hasSeqToken = PATTERN_TOKENS.SEQUENCE.test(value);
+  const hasTimeToken = written(TIME_VARIABLES).some((token) => value.includes(token));
+  const hasSeqToken = SEQUENCE_TOKEN.test(value);
   if (!hasTimeToken && !hasSeqToken) {
     errors.push('File name pattern should contain at least one timestamp or sequence token');
   }
@@ -340,6 +357,12 @@ export function validateConfiguration(config: DeepPartial<ExtensionConfig>): Val
     allErrors.push(...result.errors);
   }
 
+  // Validate terminal.saveDirectory; null is for the one above
+  if (typeof config.terminal?.saveDirectory === 'string') {
+    const result = validateSaveDirectory(config.terminal.saveDirectory);
+    allErrors.push(...result.errors);
+  }
+
   // Validate fileName.pattern
   if (config.fileName?.pattern !== undefined) {
     const result = validateFileNamePattern(config.fileName.pattern);
@@ -406,6 +429,14 @@ export function validateConfiguration(config: DeepPartial<ExtensionConfig>): Val
   };
 }
 
+function normalizeDirectory(value: string): string {
+  return value
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+}
+
 /**
  * Sanitize and normalize configuration values
  * Returns a safe version of the configuration
@@ -418,11 +449,13 @@ export function sanitizeConfiguration(config: DeepPartial<ExtensionConfig>): Dee
 
   // Sanitize saveDirectory - remove leading/trailing whitespace and normalize separators
   if (sanitized.saveDirectory !== undefined && sanitized.saveDirectory !== '') {
-    sanitized.saveDirectory = sanitized.saveDirectory
-      .trim()
-      .replace(/\\/g, '/')
-      .replace(/\/+/g, '/')
-      .replace(/^\/+|\/+$/g, '');
+    sanitized.saveDirectory = normalizeDirectory(sanitized.saveDirectory);
+  }
+  if (typeof sanitized.terminal?.saveDirectory === 'string') {
+    sanitized.terminal = {
+      ...sanitized.terminal,
+      saveDirectory: normalizeDirectory(sanitized.terminal.saveDirectory) || null,
+    };
   }
 
   // Trim fileName.pattern. Characters a file name cannot hold are removed from
@@ -433,6 +466,11 @@ export function sanitizeConfiguration(config: DeepPartial<ExtensionConfig>): Dee
       ...sanitized.fileName,
       pattern: sanitized.fileName.pattern.trim(),
     };
+  }
+
+  // An empty text field in the settings means that there is no template
+  if (sanitized.insert?.template?.trim() === '') {
+    sanitized.insert = { ...sanitized.insert, template: null };
   }
 
   // Clamp numeric values to valid ranges

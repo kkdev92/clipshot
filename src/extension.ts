@@ -2,7 +2,7 @@
  * Extension entry point.
  *
  * The whole of what this extension contributes is declared here as one module
- * — two commands, a settings block and three hosted services — and compiled
+ * — three commands, a settings block and three hosted services — and compiled
  * into a plan before VS Code is touched. `defineExtension` runs it; nothing in this
  * file registers or disposes anything by hand.
  *
@@ -10,8 +10,10 @@
  * safety live where they always did; this file is only how they are reached.
  */
 
+import * as vscode from 'vscode';
 import {
   Notifications,
+  QuickInput,
   defineCommandContract,
   defineExtension,
   defineModule,
@@ -21,10 +23,14 @@ import {
   type Validator,
 } from '@kkdev92/vscode-ext-kit';
 
-import { Settings, loadConfiguration } from './config/schema';
+import { cleanUp } from './cleanup/clean-up';
+import { Settings, loadConfiguration, saveDirectoriesIn } from './config/schema';
 import { validateConfiguration } from './config/validators';
 import { COMMANDS, EXTENSION_NAME } from './core/constants';
+import { getUserErrorMessage } from './core/errors';
 import { disposeGlobalClipboardManager } from './clipboard/clipboard-manager';
+import { settingsScopeFor, type PasteTarget } from './image/save-folder';
+import { undoPaste } from './document/undo-paste';
 import { getPasteHandler } from './keyboard/paste-handler';
 import { describeSkipShellOutcome, ensureSkipShellEntry } from './terminal/skip-shell';
 import { describePaste } from './core/paste-message';
@@ -35,14 +41,17 @@ import type {
   NoImageAction,
   NotificationLevel,
   PasteSurface,
+  PasteTrace,
 } from './core/types';
 
-/** What a keybinding may tell the paste command. */
+/** What a keybinding or a menu may tell the paste command. */
 export interface PasteImageArgs {
-  /** Which pane the shortcut was pressed in. */
+  /** Which pane the shortcut was pressed in, or the menu was opened in. */
   readonly surface: PasteSurface;
-  /** What the shortcut does in an editor when there is no image to paste. */
+  /** What to do when there is no image to paste. */
   readonly whenNoImage: NoImageAction;
+  /** The terminal that the menu was opened in. */
+  readonly terminal?: vscode.Terminal;
 }
 
 /**
@@ -53,10 +62,20 @@ export interface PasteImageArgs {
  * keybindings each supply what holds where they apply, the Command Palette
  * supplies nothing, and anything else is a caller this extension did not
  * write. Whatever is not said means a paste into the editor.
+ *
+ * A menu cannot supply anything. VS Code passes what the menu was opened in:
+ * the terminal, or the address of the document.
  */
 const pasteImageArgs: Validator<readonly [PasteImageArgs]> = {
   validate: (value: unknown) => {
     const first = value instanceof Array ? (value as readonly unknown[])[0] : undefined;
+    const terminal = vscode.window.terminals.find((candidate) => candidate === first);
+    if (terminal !== undefined) {
+      return { ok: true, value: [{ surface: 'terminal', whenNoImage: 'tell', terminal }] };
+    }
+    if (first instanceof vscode.Uri) {
+      return { ok: true, value: [{ surface: 'editor', whenNoImage: 'tell' }] };
+    }
     const { surface, whenNoImage } =
       typeof first === 'object' && first !== null
         ? (first as { readonly surface?: unknown; readonly whenNoImage?: unknown })
@@ -99,6 +118,23 @@ export const EnableInTerminal = defineCommandContract<readonly [], void>({
   id: COMMANDS.ENABLE_IN_TERMINAL,
 });
 
+/** Looks for saved images that nothing mentions any more, to put them into the trash. */
+export const FindUnusedImages = defineCommandContract<readonly [], void>({
+  id: COMMANDS.FIND_UNUSED_IMAGES,
+});
+
+/** What the paste goes into, going by the pane that it was asked for in. */
+function targetOn({ surface, terminal }: PasteImageArgs): PasteTarget {
+  switch (surface) {
+    case 'editor':
+      return { document: vscode.window.activeTextEditor?.document };
+    case 'terminal':
+      return { terminal: terminal ?? vscode.window.activeTerminal };
+    case 'other':
+      return {};
+  }
+}
+
 /** Logs every configuration problem as a warning, without refusing to run. */
 function warnAboutConfig(config: ExtensionConfig, logger: Logger): void {
   const result = validateConfiguration(config);
@@ -123,9 +159,43 @@ function wants(level: NotificationLevel, kind: 'success' | 'error'): boolean {
  * not resolve until then. The end-to-end suite, where nobody dismisses
  * anything, timed out on exactly that.
  *
- * Nothing here reads which button was pressed, so there is nothing to wait for.
+ * These have no button, so there is nothing to wait for.
  */
 const UNATTENDED = { wait: false } as const;
+
+/**
+ * Tells about a paste that can be taken back, and takes it back when asked to
+ *
+ * The paste does not wait for this either, so what goes wrong is reported here.
+ */
+async function offerUndo(
+  { notify }: OperationContext,
+  message: string,
+  trace: PasteTrace,
+  logger: Logger
+): Promise<void> {
+  try {
+    const undo = { title: vscode.l10n.t('Undo'), value: true };
+    if ((await notify.info(message, { actions: [undo] })) !== true) {
+      return;
+    }
+    const leftover = await undoPaste(trace, (question, yesText) =>
+      notify.confirm(plainText(question), { yesText, noText: vscode.l10n.t('Keep') })
+    );
+    logger.debug('Undo finished', { leftover });
+    if (leftover !== undefined) {
+      notify.warn(plainText(leftover), UNATTENDED);
+    }
+  } catch (error) {
+    logger.error('Undo failed', error);
+    notify.error(
+      plainText(
+        vscode.l10n.t('The paste could not be undone: {0}', getUserErrorMessage(error))
+      ),
+      UNATTENDED
+    );
+  }
+}
 
 export const clipshot = defineModule('clipshot', (module): undefined => {
   module.settings.add(Settings);
@@ -136,13 +206,17 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
       // Read per invocation rather than held from activation: a setting the
       // user changed a moment ago should apply to this paste, and the accessor
       // is what makes that free.
-      const config = loadConfiguration(settings);
+      const configFor = (target: PasteTarget): ExtensionConfig =>
+        loadConfiguration(settings, settingsScopeFor(target));
+      const config = configFor(targetOn(args));
       // clipshot.logLevel is a floor on top of the channel's own level: VS Code
       // owns that level, and an extension cannot raise it.
       const logger = filterLogger(context.logger, config.logLevel);
 
       const result = await getPasteHandler().handlePaste(config, logger, args.surface, {
         whenNoImage: args.whenNoImage,
+        terminal: args.terminal,
+        configFor: (document) => configFor({ document }),
         // In the status bar: a notification for a second of work covers a
         // corner of the window, and the one with the result comes right after
         withProgress: (message, work) =>
@@ -158,11 +232,18 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
       if (result.success) {
         const message = describePaste(result);
         if (message !== undefined && wants(config.notifications.level, 'success')) {
-          context.notify.info(plainText(message), UNATTENDED);
+          if (result.trace === undefined) {
+            context.notify.info(plainText(message), UNATTENDED);
+          } else {
+            void offerUndo(context, plainText(message), result.trace, logger);
+          }
         }
         if (result.skipped !== undefined && wants(config.notifications.level, 'error')) {
           const { count, reason } = result.skipped;
-          context.notify.warn(plainText(`${String(count)} not pasted: ${reason}`), UNATTENDED);
+          context.notify.warn(
+            plainText(vscode.l10n.t('{0} not pasted: {1}', count, reason)),
+            UNATTENDED
+          );
         }
         return;
       }
@@ -172,7 +253,10 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
         result.error !== '' &&
         wants(config.notifications.level, 'error')
       ) {
-        context.notify.error(plainText(`Paste failed: ${result.error}`), UNATTENDED);
+        context.notify.error(
+          plainText(vscode.l10n.t('Paste failed: {0}', result.error)),
+          UNATTENDED
+        );
       }
     },
   });
@@ -195,6 +279,17 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
     },
   });
 
+  module.commands.handle(FindUnusedImages, {
+    inject: { settings: Settings.token, ask: QuickInput },
+    execute: async (context: OperationContext, _args, { settings, ask }): Promise<void> =>
+      cleanUp({
+        context,
+        ask,
+        logger: filterLogger(context.logger, loadConfiguration(settings).logLevel),
+        directoriesIn: (folder) => saveDirectoriesIn(settings, folder),
+      }),
+  });
+
   // Configuration is read where it is used, so nothing here caches it. What
   // this service exists for is the one effect a change has outside a paste:
   // the warnings.
@@ -208,8 +303,8 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
       };
       apply();
       // `onDidChange` fires for the section as a whole. Every key here feeds
-      // the warnings, so there is nothing to filter on — `watch` per key would
-      // be sixteen subscriptions doing one job.
+      // the warnings, so there is nothing to filter on — `watch` would be one
+      // subscription per key, all of them doing one job.
       context.resources.own(
         settings.onDidChange(() => {
           context.logger.info('Configuration updated');

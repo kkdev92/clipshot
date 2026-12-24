@@ -4,50 +4,150 @@
 
 import { pathToFileURL } from 'url';
 import * as vscode from 'vscode';
-import type { ExtensionConfig, ImageFile } from '../core/types';
+import type { ExtensionConfig, ImageDimensions, ImageFile } from '../core/types';
 import { areOnOneMachine, fromHere, relativePath } from '../image/image-file';
+import { fillIn } from '../image/variables';
+import {
+  FORMATS,
+  formatOfLanguage,
+  formatOfStartedReference,
+  withAlt,
+  type ImagePath,
+  type TextPart,
+} from './formats';
+import { selectedAlt, surroundingsOf, type InsertPlace } from './place';
 
-/**
- * Resolve auto format based on language ID
- */
-function resolveAutoFormat(languageId?: string): 'path' | 'markdown' | 'html' {
-  switch (languageId) {
-    case 'markdown':
-      return 'markdown';
-    case 'html':
-      return 'html';
-    default:
-      return 'path';
-  }
+type InsertSettings = ExtensionConfig['insert'];
+
+/** An image file, with its size where that is known. */
+export interface MeasuredImage extends ImageFile {
+  readonly dimensions?: ImageDimensions | null;
+}
+
+/** What goes into a document. */
+export interface Insertion {
+  readonly text: string;
+  /** The same, with the alternative text selected. Only there if it is to be. */
+  readonly snippet?: vscode.SnippetString;
 }
 
 /**
- * The text to insert for an image
+ * The text to insert for images, one to a line
  *
- * @param image - The image file to refer to
+ * @param images - The image files to refer to
  * @param insert - The `clipshot.insert.*` settings
- * @param document - Where the text goes. Markdown and HTML point at the image
- *   from there; without one, `auto` means the plain path
+ * @param place - Where the text goes. A reference points at the image from the
+ *   document there; without one, `auto` means the plain path
  */
-export function formatReference(
-  image: ImageFile,
-  insert: ExtensionConfig['insert'],
-  document?: vscode.TextDocument
-): string {
-  const alt = insert.altSource === 'filename' ? image.fileName : insert.altLiteral;
-  const format = insert.format === 'auto' ? resolveAutoFormat(document?.languageId) : insert.format;
+export function referTo(
+  images: readonly MeasuredImage[],
+  insert: InsertSettings,
+  place: InsertPlace = {}
+): Insertion {
+  const { document } = place;
+  const around = surroundingsOf(place);
+  const language = document?.languageId;
 
-  switch (format) {
-    case 'markdown':
-      return `![${escapeMarkdownText(alt)}](${linkTarget(image, document)})`;
-    case 'html': {
-      const src = linkTarget(image, document);
-      return `<img src="${escapeHtmlAttribute(src)}" alt="${escapeHtmlAttribute(alt)}" />`;
-    }
-    case 'path':
-    default:
-      return image.relativePath;
+  const started = formatOfStartedReference(language, around);
+  if (started !== undefined && images.length === 1) {
+    const { pathIn } = FORMATS[started];
+    return { text: images.map((image) => pathIn(pathFrom(document, image))).join('') };
   }
+
+  const template = document === undefined ? null : insert.template;
+  const format = insert.format === 'auto' ? formatOfLanguage(language) : insert.format;
+  // One text cannot describe several images
+  const selected = images.length === 1 ? selectedAlt(place) : undefined;
+  const isAltWanted = selected !== undefined || insert.selectAlt;
+  const isAlone = isBlank(around.before + around.after) && isBlank(around.previousLine);
+
+  const parts = images.flatMap((image, index): TextPart[] => {
+    const alt = selected ?? (insert.altSource === 'filename' ? image.fileName : insert.altLiteral);
+    const way = pathFrom(document, image);
+    const reference =
+      template !== null
+        ? fillTemplate(template, image, way, alt)
+        : format === undefined || format === 'path'
+          ? { text: image.relativePath }
+          : FORMATS[format].reference({
+              path: FORMATS[format].pathIn(way),
+              alt,
+              isAltWanted,
+              isAlone,
+            });
+    return index === 0 ? [reference] : [{ text: '\n' }, reference];
+  });
+  if (
+    template === null &&
+    format !== undefined &&
+    format !== 'path' &&
+    FORMATS[format].isParagraph === true
+  ) {
+    parts.unshift({ text: paragraphBreak(around.before, around.previousLine) });
+    parts.push({ text: paragraphBreak(around.after, around.nextLine) });
+  }
+
+  const text = parts.map((part) => part.text).join('');
+  // Words that were selected are the ones that are meant
+  return insert.selectAlt && selected === undefined && parts.some(({ alt }) => alt !== undefined)
+    ? { text, snippet: toSnippet(parts) }
+    : { text };
+}
+
+/** The line breaks that make an empty line between a paragraph and its neighbor. */
+function paragraphBreak(restOfLine: string, nextLine: string): string {
+  if (!isBlank(restOfLine)) {
+    return '\n\n';
+  }
+  return isBlank(nextLine) ? '' : '\n';
+}
+
+function isBlank(text: string): boolean {
+  return text.trim() === '';
+}
+
+/** Whether a template asks for the size of the image. */
+export function needsDimensions({ template }: InsertSettings): boolean {
+  return template !== null && /\$\{(?:width|height)\}/.test(template);
+}
+
+function fillTemplate(
+  template: string,
+  image: MeasuredImage,
+  way: ImagePath,
+  alt: string
+): TextPart {
+  const values = {
+    ...way,
+    alt,
+    workspacePath: image.relativePath,
+    fileName: image.fileName,
+    width: String(image.dimensions?.width ?? ''),
+    height: String(image.dimensions?.height ?? ''),
+  };
+  const at = template.indexOf('${alt}');
+  return at < 0
+    ? { text: fillIn(template, values) }
+    : withAlt(
+        fillIn(template.slice(0, at), values),
+        alt,
+        fillIn(template.slice(at + '${alt}'.length), values)
+      );
+}
+
+/** The Tab key goes on to the alternative text of the next image, and then to the end. */
+function toSnippet(parts: readonly TextPart[]): vscode.SnippetString {
+  const snippet = new vscode.SnippetString();
+  for (const { text, alt } of parts) {
+    if (alt === undefined) {
+      snippet.appendText(text);
+      continue;
+    }
+    snippet.appendText(text.slice(0, alt[0]));
+    snippet.appendPlaceholder(text.slice(...alt));
+    snippet.appendText(text.slice(alt[1]));
+  }
+  return snippet;
 }
 
 /**
@@ -67,31 +167,43 @@ export function fileUriOf(document: vscode.TextDocument): vscode.Uri {
   return notebook?.uri ?? document.uri;
 }
 
+/** The file that a document has been saved to, or the notebook that it is in. */
+export function savedFileOf(document: vscode.TextDocument | undefined): vscode.Uri | undefined {
+  const file = document === undefined || document.isUntitled ? undefined : fileUriOf(document);
+  return file?.scheme === 'untitled' ? undefined : file;
+}
+
 /**
- * Where a Markdown or HTML reference points to reach the image
+ * The way to an image from a document
  *
- * Relative to the document, which is what such a link is resolved against: a
+ * Relative to the document, which is what a reference is resolved against: a
  * path from the workspace root breaks in any file below the root. Between two
- * Windows drives there is no relative path at all, so the link is a file URL.
+ * Windows drives there is no relative path at all, so it is the full one, and
+ * a file URL as a link.
  *
  * Not every document is a file next to which the image can be found. An
  * untitled one has no folder yet, a Git revision or the user settings are not
  * where the reference will be read, and a file of this machine is out of reach
  * of an image on a remote one. The workspace-relative path is all there is then.
  */
-function linkTarget(image: ImageFile, document: vscode.TextDocument | undefined): string {
-  const from = document === undefined || document.isUntitled ? undefined : fileUriOf(document);
+function pathFrom(document: vscode.TextDocument | undefined, image: ImageFile): ImagePath {
+  const from = savedFileOf(document);
   if (from === undefined || !areOnOneMachine(from, image.uri)) {
-    return encodeLinkPath(image.relativePath);
+    return { path: image.relativePath, url: encodeLinkPath(image.relativePath) };
   }
 
   const relative = relativePath(vscode.Uri.joinPath(from, '..'), image.uri);
   if (relative !== undefined) {
-    return encodeLinkPath(fromHere(relative));
+    const path = fromHere(relative);
+    return { path, url: encodeLinkPath(path) };
   }
-  return image.uri.scheme === 'file'
-    ? pathToFileURL(image.absolutePath).href
-    : pathToFileURL(image.uri.path, { windows: false }).href;
+  return {
+    path: image.absolutePath.replace(/\\/g, '/'),
+    url:
+      image.uri.scheme === 'file'
+        ? pathToFileURL(image.absolutePath).href
+        : pathToFileURL(image.uri.path, { windows: false }).href,
+  };
 }
 
 /**
@@ -113,24 +225,4 @@ function encodeLinkPath(linkPath: string): string {
         return encodeURIComponent(character);
     }
   });
-}
-
-/**
- * Escape Markdown link text: the brackets that would end it early, and the
- * backslash that escapes them. Other punctuation cannot break the image, and
- * escaping it would scatter backslashes through every file name.
- */
-function escapeMarkdownText(text: string): string {
-  return text.replace(/[\\[\]]/g, '\\$&');
-}
-
-/**
- * Escape a value for an HTML attribute in double quotes
- */
-function escapeHtmlAttribute(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }

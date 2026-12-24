@@ -4,6 +4,8 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { IMAGE_FILE } from '../core/constants';
+import { FILE_SCHEMES } from '../image/image-file';
 
 /** An image that can be pasted. */
 export interface ClipboardImage {
@@ -12,12 +14,6 @@ export interface ClipboardImage {
   /** Reads the image. VS Code gives it out only while the paste is running. */
   readonly read: () => Promise<Buffer>;
 }
-
-/** Files that VS Code names without saying what they are. */
-const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?)$/i;
-
-/** Where such a file can be read from: this machine, or the remote one. */
-const FILE_SCHEMES: ReadonlySet<string> = new Set(['file', 'vscode-remote']);
 
 /**
  * The images on the clipboard, in the order they were copied

@@ -13,10 +13,10 @@ import type * as vscode from 'vscode';
 
 /** The address of a file on this machine. */
 export function fileUri(fsPath: string): vscode.Uri {
-  const { href, pathname } = pathToFileURL(fsPath);
+  const { href, host, pathname } = pathToFileURL(fsPath);
   return {
     scheme: 'file',
-    authority: '',
+    authority: host,
     fsPath,
     path: decodeURIComponent(pathname),
     toString: () => href,
@@ -35,6 +35,8 @@ export function remoteUri(
     path: filePath,
     fsPath: filePath.replace(/^\/(?=[a-z]:)/i, '').split('/').join(path.sep),
     toString: () => `${scheme}://${authority}${encodeURI(filePath)}`,
+    with: (change: { path?: string }) =>
+      remoteUri(change.path ?? filePath, authority, scheme),
   } as vscode.Uri;
 }
 
@@ -53,10 +55,21 @@ export function joinPath(uri: vscode.Uri, ...segments: string[]): vscode.Uri {
     : remoteUri(path.posix.join(uri.path, ...segments), uri.authority, uri.scheme);
 }
 
+/** The class of VS Code, which everything with a path on it is one of here. */
+class Uri {
+  static readonly file = fileUri;
+  static readonly parse = parseUri;
+  static readonly joinPath = joinPath;
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return typeof value === 'object' && value !== null && 'fsPath' in value;
+  }
+}
+
 /** What the mock of `vscode` needs besides what the kit puts there. */
 export function addUris<T extends object>(vscode: T): T {
   return Object.assign(vscode, {
-    Uri: { file: fileUri, parse: parseUri, joinPath },
+    Uri,
     FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
     ExtensionKind: { UI: 1, Workspace: 2 },
   });

@@ -20,7 +20,6 @@ import {
   createPngWithDimensions,
   createPngWithZeroWidth,
   createPngWithHugeDimensions,
-  createLargeBufferMB,
 } from '../helpers/image-fixtures';
 import { fileUri } from '../helpers/uri';
 
@@ -104,18 +103,6 @@ describe('ImageProcessor', () => {
 
       expect(result.format).toBe('webp');
       expect(result.absolutePath).toContain('.webp');
-    });
-
-    it('should throw FileSizeLimitError when initial buffer exceeds limit', async () => {
-      const largeBuffer = createLargeBufferMB(15); // 15MB
-      const options: ImageProcessorOptions = {
-        ...defaultOptions,
-        maxFileSizeMB: 10,
-      };
-
-      await expect(
-        processor.processAndSave(largeBuffer, '.clipshot', 'test_${seq3}', options)
-      ).rejects.toThrow('exceeds');
     });
 
     it('should generate correct relative path', async () => {

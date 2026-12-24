@@ -31,6 +31,7 @@
 
 import * as vscode from 'vscode';
 
+import { KEYS } from '../core/constants';
 import type { Logger } from '../core/types';
 
 /** The section and key VS Code resolves the skip list from. */
@@ -136,13 +137,25 @@ export async function ensureSkipShellEntry(
 export function describeSkipShellOutcome(outcome: SkipShellOutcome): string {
   switch (outcome) {
     case 'added':
-      return 'Ctrl+Shift+V now works in the integrated terminal. ClipShot added clipshot.pasteImage to terminal.integrated.commandsToSkipShell in your User settings.';
+      return vscode.l10n.t(
+        '{0} now works in the integrated terminal. ClipShot added clipshot.pasteImage to terminal.integrated.commandsToSkipShell in your User settings.',
+        KEYS.SHORTCUT
+      );
     case 'registered':
-      return 'Ctrl+Shift+V already works in the integrated terminal — clipshot.pasteImage is on terminal.integrated.commandsToSkipShell.';
+      return vscode.l10n.t(
+        '{0} already works in the integrated terminal — clipshot.pasteImage is on terminal.integrated.commandsToSkipShell.',
+        KEYS.SHORTCUT
+      );
     case 'opted-out':
-      return 'terminal.integrated.commandsToSkipShell lists -clipshot.pasteImage, so ClipShot left it alone. Remove that entry to use Ctrl+Shift+V in the integrated terminal.';
+      return vscode.l10n.t(
+        'terminal.integrated.commandsToSkipShell lists -clipshot.pasteImage, so ClipShot left it alone. Remove that entry to use {0} in the integrated terminal.',
+        KEYS.SHORTCUT
+      );
     case 'unregistered':
     case 'failed':
-      return 'ClipShot could not update terminal.integrated.commandsToSkipShell. Add "clipshot.pasteImage" to it by hand to use Ctrl+Shift+V in the integrated terminal.';
+      return vscode.l10n.t(
+        'ClipShot could not update terminal.integrated.commandsToSkipShell. Add "clipshot.pasteImage" to it by hand to use {0} in the integrated terminal.',
+        KEYS.SHORTCUT
+      );
   }
 }

@@ -16,12 +16,29 @@ export function defaultConfig(): ExtensionConfig {
     logLevel: 'info',
     saveDirectory: DEFAULTS.SAVE_DIRECTORY,
     fileName: { pattern: DEFAULTS.FILE_NAME_PATTERN, sequenceDigits: DEFAULTS.SEQUENCE_DIGITS },
-    output: { format: 'png', jpegQuality: 80, webpQuality: 80 },
+    output: {
+      format: 'png',
+      jpegQuality: 80,
+      webpQuality: 80,
+      webpLossless: false,
+      pngPalette: false,
+    },
     resize: { mode: 'off', maxWidth: null, maxHeight: null, preset: null },
-    insert: { format: 'auto', altSource: 'filename', altLiteral: 'image' },
+    insert: {
+      format: 'auto',
+      template: null,
+      altSource: 'filename',
+      altLiteral: 'image',
+      selectAlt: false,
+    },
     limits: { maxFileSizeMB: 10 },
     notifications: { level: 'all' },
-    terminal: { registerShortcut: true, target: 'terminal', delivery: 'auto' },
+    terminal: {
+      registerShortcut: true,
+      target: 'terminal',
+      delivery: 'auto',
+      saveDirectory: null,
+    },
   };
 }
 

@@ -28,45 +28,15 @@ import * as vscode from 'vscode';
 import { PasteHandler, getPasteHandler } from '../../src/keyboard/paste-handler';
 import { getClipboardManager } from '../../src/clipboard/clipboard-manager';
 import { ImageProcessor } from '../../src/image/image-processor';
+import { VSCODE_COMMANDS } from '../../src/core/constants';
+import { createDocument } from '../helpers/document';
 import { fileUri } from '../helpers/uri';
+import { defaultConfig } from '../helpers/workspace';
 
-// Create mock config
 function createMockConfig(overrides: Partial<ExtensionConfig> = {}): ExtensionConfig {
   return {
-    enabled: true,
-    logLevel: 'info',
-    saveDirectory: '.clipshot',
-    fileName: {
-      pattern: 'image_${seq3}',
-      sequenceDigits: 3,
-    },
-    output: {
-      format: 'png',
-      jpegQuality: 80,
-      webpQuality: 80,
-    },
-    resize: {
-      mode: 'off',
-      maxWidth: null,
-      maxHeight: null,
-      preset: null,
-    },
-    insert: {
-      format: 'auto',
-      altSource: 'filename',
-      altLiteral: 'image',
-    },
-    limits: {
-      maxFileSizeMB: 10,
-    },
-    notifications: {
-      level: 'all',
-    },
-    terminal: {
-      registerShortcut: true,
-      target: 'terminal',
-      delivery: 'auto',
-    },
+    ...defaultConfig(),
+    fileName: { pattern: 'image_${seq3}', sequenceDigits: 3 },
     ...overrides,
   };
 }
@@ -97,13 +67,8 @@ function arrangeSavedImage(
 function createMockDocument(
   languageId: string,
   fsPath: string = '/workspace/notes.md'
-): {
-  languageId: string;
-  uri: { scheme: string; fsPath: string };
-  isUntitled: boolean;
-  version: number;
-} {
-  return { languageId, uri: { scheme: 'file', fsPath }, isUntitled: false, version: 1 };
+): vscode.TextDocument {
+  return createDocument(fileUri(fsPath), languageId);
 }
 
 interface EditBuilder {
@@ -115,10 +80,10 @@ interface EditBuilder {
 function createMockEditor(
   languageId: string,
   fsPath?: string,
-  selections: unknown[] = [{ isEmpty: true, active: { line: 0, character: 0 } }]
+  selections: vscode.Selection[] = [new vscode.Selection(0, 0, 0, 0)]
 ): {
-  document: ReturnType<typeof createMockDocument>;
-  selections: unknown[];
+  document: vscode.TextDocument;
+  selections: vscode.Selection[];
   edit: ReturnType<typeof vi.fn>;
   builder: { [Name in keyof EditBuilder]: ReturnType<typeof vi.fn> };
 } {
@@ -130,7 +95,7 @@ function createMockEditor(
     builder,
     edit: vi.fn((build: (builder: EditBuilder) => void) => {
       build(builder);
-      document.version += 1;
+      (document as { version: number }).version += 1;
       return Promise.resolve(true);
     }),
   };
@@ -364,6 +329,28 @@ describe('PasteHandler', () => {
       );
     });
 
+    it.each([
+      ['ai-optimized', 1200],
+      ['compact', 1200],
+      ['standard', 1568],
+      ['detail', 2576],
+      [null, 640],
+    ] as const)('limits the size with the preset %s to %i pixels', async (preset, limit) => {
+      const config = createMockConfig({
+        resize: { mode: 'fit', maxWidth: 640, maxHeight: 640, preset },
+      });
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+
+      await handler.handlePaste(config, mockLogger);
+
+      expect(mockImageProcessor.processAndSave).toHaveBeenCalledWith(
+        expect.any(Buffer),
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ resizeMode: 'fit', maxWidth: limit, maxHeight: limit })
+      );
+    });
+
     it('should insert text in active editor when available', async () => {
       const config = createMockConfig();
       const processedImage = createMockProcessedImage();
@@ -399,7 +386,7 @@ describe('PasteHandler', () => {
       mockImageProcessor.processAndSave.mockResolvedValue(processedImage);
 
       const mockEditor = createMockEditor('typescript', undefined, [
-        { isEmpty: false, start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+        new vscode.Selection(0, 0, 0, 5),
       ]);
       (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = mockEditor;
 
@@ -461,7 +448,10 @@ describe('PasteHandler', () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('Processing failed');
       expect(mockClipboardManager.cleanup).toHaveBeenCalled();
-      expect(mockLogger.error).toHaveBeenCalled();
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        'Paste failed',
+        expect.objectContaining({ message: 'Processing failed' })
+      );
     });
 
     // Replaces two tests that asserted the old fallback chain. It tried
@@ -526,6 +516,14 @@ describe('PasteHandler', () => {
       expect(getClipboardManager).not.toHaveBeenCalled();
     });
 
+    it('is what the log names, and not an image that nobody looked for', async () => {
+      await handler.handlePaste(createMockConfig(), mockLogger, 'other');
+
+      const said = vi.mocked(mockLogger.debug).mock.calls.map(([message]) => message);
+      expect(said).toContain('Text in clipboard, leaving the paste to VS Code');
+      expect(said).not.toContain('No image in clipboard, falling back to standard paste');
+    });
+
     it('does not keep an image from being looked for when it cannot be read', async () => {
       vi.mocked(vscode.env.clipboard.readText).mockRejectedValue(new Error('clipboard is locked'));
 
@@ -533,6 +531,46 @@ describe('PasteHandler', () => {
 
       expect(result.saved).toHaveLength(1);
     });
+  });
+
+  describe('from a menu, which has an entry for ordinary pasting as well', () => {
+    beforeEach(() => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      vi.mocked(vscode.env.clipboard.readText).mockResolvedValue('text');
+    });
+
+    it.each(['editor', 'terminal'] as const)(
+      'pastes the image in the %s although there is text as well',
+      async (surface) => {
+        const editor = createMockEditor('markdown');
+        const terminal = createMockTerminal();
+        Object.assign(vscode.window, { activeTextEditor: editor, activeTerminal: terminal });
+
+        const result = await handler.handlePaste(createMockConfig(), mockLogger, surface, {
+          whenNoImage: 'tell',
+          terminal: terminal as never,
+        });
+
+        expect(result).toMatchObject({ success: true, destination: surface });
+        expect(surface === 'terminal' ? terminal.sendText : editor.edit).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it.each(['editor', 'terminal'] as const)(
+      'says that there is no image, and pastes nothing in the %s',
+      async (surface) => {
+        mockClipboardManager.getImageData.mockResolvedValue(createMockClipboardData(false));
+
+        const result = await handler.handlePaste(createMockConfig(), mockLogger, surface, {
+          whenNoImage: 'tell',
+        });
+
+        expect(result).toEqual({ success: false, error: 'No image in clipboard' });
+        for (const command of [VSCODE_COMMANDS.PASTE, VSCODE_COMMANDS.TERMINAL_PASTE]) {
+          expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith(command);
+        }
+      }
+    );
   });
 
   // A commit message, a search box, a chat: there is something to paste into,
@@ -600,7 +638,7 @@ describe('PasteHandler', () => {
   // is written from there. The image here is /workspace/.clipshot/image_001.png.
   describe('references to the saved image', () => {
     async function pasteInto(
-      document: ReturnType<typeof createMockDocument>,
+      document: vscode.TextDocument,
       overrides: Partial<ExtensionConfig> = {},
       processedImage: ProcessedImage = createMockProcessedImage()
     ): Promise<string | undefined> {
@@ -643,11 +681,14 @@ describe('PasteHandler', () => {
     // Each cell is a document with an address of its own, and the link in it is
     // resolved against the notebook.
     it('points up from a cell of a notebook in a subfolder', async () => {
-      const cell = createMockDocument('markdown', '/workspace/docs/plot.ipynb');
-      cell.uri.scheme = 'vscode-notebook-cell';
+      const notebook = fileUri('/workspace/docs/plot.ipynb');
+      const cell = createDocument(
+        { ...notebook, scheme: 'vscode-notebook-cell' } as vscode.Uri,
+        'markdown'
+      );
       (vscode.workspace as unknown as { notebookDocuments: unknown[] }).notebookDocuments = [
         {
-          uri: { scheme: 'file', fsPath: '/workspace/docs/plot.ipynb' },
+          uri: notebook,
           getCells: () => [{ document: cell }],
         },
       ];
@@ -670,7 +711,11 @@ describe('PasteHandler', () => {
     });
 
     it('escapes brackets and backslashes in Markdown alt text, and nothing else', async () => {
-      const insert = { format: 'auto' as const, altSource: 'literal' as const, altLiteral: 'a [b] \\ c_d*e' };
+      const insert = {
+        ...defaultConfig().insert,
+        altSource: 'literal' as const,
+        altLiteral: 'a [b] \\ c_d*e',
+      };
 
       expect(await pasteInto(createMockDocument('markdown', '/workspace/README.md'), { insert })).toBe(
         '![a \\[b\\] \\\\ c_d*e](./.clipshot/image_001.png)'
@@ -678,7 +723,11 @@ describe('PasteHandler', () => {
     });
 
     it('escapes quotes, ampersands and angle brackets in HTML attributes', async () => {
-      const insert = { format: 'auto' as const, altSource: 'literal' as const, altLiteral: '"x" & <y>' };
+      const insert = {
+        ...defaultConfig().insert,
+        altSource: 'literal' as const,
+        altLiteral: '"x" & <y>',
+      };
 
       expect(await pasteInto(createMockDocument('html', '/workspace/index.html'), { insert })).toBe(
         '<img src="./.clipshot/image_001.png" alt="&quot;x&quot; &amp; &lt;y&gt;" />'
@@ -744,7 +793,7 @@ describe('PasteHandler', () => {
 
     it('still honours a format the user asked for explicitly', async () => {
       const config = createMockConfig({
-        insert: { format: 'markdown', altSource: 'filename', altLiteral: 'image' },
+        insert: { ...defaultConfig().insert, format: 'markdown' },
       });
       const processedImage = createMockProcessedImage();
       arrangeSavedImage(mockClipboardManager, mockImageProcessor, processedImage);
@@ -782,7 +831,7 @@ describe('PasteHandler', () => {
         const terminal = createMockTerminal(shell);
         (vscode.window as { activeTerminal?: unknown }).activeTerminal = terminal;
         const config = createMockConfig({
-          terminal: { registerShortcut: true, target: 'terminal', delivery },
+          terminal: { ...defaultConfig().terminal, delivery },
           ...overrides,
         });
         const result = await handler.handlePaste(config, mockLogger, 'terminal');
@@ -816,7 +865,7 @@ describe('PasteHandler', () => {
       });
 
       it('types Markdown and HTML, which no tool takes for an image', async () => {
-        const insert = { format: 'markdown' as const, altSource: 'filename' as const, altLiteral: '' };
+        const insert = { ...defaultConfig().insert, format: 'markdown' as const };
 
         const { result, sent } = await pasteWith('paste', 'claude', { insert });
 
@@ -825,9 +874,58 @@ describe('PasteHandler', () => {
       });
     });
 
+    it('types the path from the folder the shell is in', async () => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      const terminal = {
+        ...createMockTerminal('bash'),
+        shellIntegration: { cwd: fileUri('/workspace/src') },
+      };
+      (vscode.window as { activeTerminal?: unknown }).activeTerminal = terminal;
+
+      await handler.handlePaste(createMockConfig(), mockLogger, 'terminal');
+
+      expect(terminal.sendText).toHaveBeenCalledWith('../.clipshot/image_001.png', false);
+    });
+
+    it('leaves a path alone that was asked for in another format', async () => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      const terminal = {
+        ...createMockTerminal('bash'),
+        shellIntegration: { cwd: fileUri('/workspace/src') },
+      };
+      (vscode.window as { activeTerminal?: unknown }).activeTerminal = terminal;
+      const insert = { ...defaultConfig().insert, format: 'markdown' as const };
+
+      await handler.handlePaste(createMockConfig({ insert }), mockLogger, 'terminal');
+
+      expect(terminal.sendText).toHaveBeenCalledWith(
+        '![image_001.png](./.clipshot/image_001.png)',
+        false
+      );
+    });
+
+    it.each([
+      ['terminal', 'shots', 'shots'],
+      ['terminal', null, '.clipshot'],
+      ['other', 'shots', '.clipshot'],
+    ] as const)(
+      'saves a paste into the pane "%s" with terminal.saveDirectory %s in %s',
+      async (surface, saveDirectory, expected) => {
+        arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+        (vscode.window as { activeTerminal?: unknown }).activeTerminal = createMockTerminal();
+        const config = createMockConfig({
+          terminal: { ...defaultConfig().terminal, saveDirectory },
+        });
+
+        await handler.handlePaste(config, mockLogger, surface);
+
+        expect(mockImageProcessor.processAndSave.mock.calls[0]?.[1]).toBe(expected);
+      }
+    );
+
     it('copies to the clipboard when terminal.target is clipboard', async () => {
       const config = createMockConfig({
-        terminal: { registerShortcut: true, target: 'clipboard', delivery: 'auto' },
+        terminal: { ...defaultConfig().terminal, target: 'clipboard' },
       });
       const processedImage = createMockProcessedImage();
       arrangeSavedImage(mockClipboardManager, mockImageProcessor, processedImage);

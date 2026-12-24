@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue.svg)](https://www.typescriptlang.org/)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14051/badge)](https://www.bestpractices.dev/projects/14051)
 
-Paste a clipboard image into your workspace and get a relative path at the cursor — one keystroke, no save dialog, no file manager.
+Paste a clipboard image into your workspace and get a reference to it at the cursor — one keystroke, no save dialog, no file manager.
 Images are processed on your machine and saved in your workspace. Nothing is uploaded to a service.
 *Built for fast docs — paste once, keep writing.*
 
@@ -39,16 +39,19 @@ Before reporting a problem or working on this project, read the [project guide](
 
 ## Features
 
-- **One Keystroke**: `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) saves the clipboard image and inserts a path at the cursor
+- **One Keystroke**: `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) saves the clipboard image and inserts a reference to it at the cursor
 - **Direct in an Editor**: The image comes from VS Code's own paste, so no clipboard tool has to start
+- **Format Aware**: Markdown gets <code>![alt]&#40;path)</code>, and HTML, AsciiDoc, reStructuredText, LaTeX and Typst get a reference of their own. Everything else gets the path. A template of yours can take the place of any of them
 - **Image Files Too**: Copy one or several in your file manager or in the Explorer view. A file from outside the workspace is saved in its own format; one that is inside is linked, not copied
+- **Folders the Way You Want Them**: One for all images, one next to each document, one per language, and another for what you paste into the terminal
+- **Easy to Clean Up**: **Undo** takes a reference out and its image away, and **Find Unused Images** lists the ones that no file mentions any more
 - **Non-Intrusive**: A dedicated shortcut, so ordinary paste keeps working exactly as it did. With no image on the clipboard, it does what VS Code does with that shortcut
 - **Works in the Integrated Terminal**: A shell gets the path typed in, and a command-line AI tool gets it as a paste, which is where such tools take an image from. Nothing is executed
 - **Works in a Remote Window**: In a container, in WSL or over SSH, the clipboard is on your computer and the workspace is not. ClipShot reads the one and saves into the other
-- **Format Aware**: Markdown gets <code>![alt]&#40;path)</code>, HTML gets `<img …>`, everything else gets the bare path
-- **Resizing**: Fit images within bounds, or use the `ai-optimized` preset to cut the tokens an image costs in a chat
-- **Output Formats**: PNG, JPEG or WebP, with quality settings for the lossy two
+- **Resizing**: Fit images within bounds of your own, or use a preset to cut the tokens an image costs in a chat
+- **Output Formats**: PNG, JPEG or WebP, with quality settings, lossless WebP, and PNG with 256 colors for small screenshots
 - **Cross-Platform**: Windows, macOS and Linux, on x64 and ARM64
+- **English and Japanese**: Messages, commands and settings are in the display language of VS Code
 - **Local by Design**: No network requests, no telemetry — the image goes into your workspace and nowhere else
 - **Safe Paths**: Saves are confined to the workspace, and a symbolic link cannot lead one out of it
 
@@ -84,9 +87,10 @@ npm run package
 1. Copy an image to the clipboard — a screenshot, **Copy Image** from a browser, or an image file
 2. Put the cursor where the path should go
 3. Press `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS)
-4. The image is saved under `.clipshot/` and its relative path is inserted
+4. The image is saved under `.clipshot/` and a reference to it is inserted
 
-`ClipShot: Paste Image` in the Command Palette does the same thing.
+**Paste Image** in the context menu of a document or of the terminal does the
+same, and so does `ClipShot: Paste Image` in the Command Palette.
 
 ---
 
@@ -109,22 +113,72 @@ just to end up in a document.
 
 ## Usage
 
-The inserted reference depends on the file you are editing, in `auto` mode:
+What is inserted depends on the file you are editing, while
+`clipshot.insert.format` is `auto`:
 
-- **Markdown** → <code>![filename]&#40;relative/path.png)</code>
-- **HTML** → <code>&lt;img src="relative/path.png" alt="filename" /></code>
-- **Anything else** → `relative/path.png`
+| Document | Reference |
+| --- | --- |
+| Markdown, MDX, Quarto, R Markdown, and prompt or instruction files | <code>![alt]&#40;path)</code> |
+| HTML | <code>&lt;img src="path" alt="alt" /></code> |
+| AsciiDoc | `image::path[alt]` on a line of its own, `image:path[alt]` within one |
+| reStructuredText | An `image` directive, with `:alt:` |
+| LaTeX | `\includegraphics{path}` |
+| Typst | `#image("path", alt: "alt")` |
+| Anything else | The path alone |
 
-Set `clipshot.insert.format` to `path`, `markdown` or `html` to pin one instead.
-`clipshot.insert.altSource` decides what the alt text says: the file name, or
-the fixed string in `clipshot.insert.altLiteral`.
+What counts is the language that VS Code shows for the file. For AsciiDoc, MDX,
+Quarto and Typst, that takes an extension that adds the language.
 
-The path in Markdown and HTML is relative to the file you paste into, so the
-image shows wherever that file sits; in a cell of a notebook, it is relative to
-the notebook, and for a file on a different drive from the workspace, it is a
-`file:` URL. The bare path is relative to the workspace root, which is where a
-terminal usually starts. Characters a link cannot carry as they are, such as a
-space, a parenthesis or `#`, are percent-encoded.
+Set `clipshot.insert.format` to `path`, `markdown`, `html`, `asciidoc`,
+`restructuredtext`, `latex` or `typst` to have the same one everywhere.
+
+A reference points at the image from the file you paste into, so the image shows
+wherever that file sits. In a cell of a notebook, it starts from the notebook.
+A path alone is relative to the workspace folder, which is where a terminal
+usually starts. In Markdown and HTML, characters a link cannot carry as they
+are, such as a space, a parenthesis or `#`, are percent-encoded.
+
+If you have typed the beginning of a reference already, as in
+<code>![Overview]&#40;</code>, only the path is inserted.
+
+### Alternative Text
+
+The alternative text is the name of the image file. With
+`clipshot.insert.altSource` set to `literal`, it is the text in
+`clipshot.insert.altLiteral`.
+
+To write your own, there are two ways:
+
+- **Before the paste**: Type the text, select it and paste. The reference takes its place, with that text in it
+- **After the paste**: Turn `clipshot.insert.selectAlt` on. The alternative text is selected then, so that you can type over it, and Tab goes to the end of the reference
+
+An image is replaced the same way: select its reference and paste, and the new
+one takes over the text.
+
+LaTeX gets an alternative text in these cases only, because versions from before
+the end of 2021 stop at it.
+
+### A Template of Your Own
+
+`clipshot.insert.template` replaces the reference with a text of your own. It
+applies to every document, so it is best set for a single language:
+
+```jsonc
+{
+  "[markdown]": {
+    "clipshot.insert.template": "<img src=\"${url}\" alt=\"${alt}\" width=\"${width}\" />"
+  }
+}
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `${path}` | Path of the image from the document |
+| `${url}` | The same as a link, with `%20` for a space |
+| `${workspacePath}` | Path of the image from the workspace folder |
+| `${fileName}` | Name of the image file |
+| `${alt}` | Alternative text |
+| `${width}`, `${height}` | Size of the image in pixels. Empty where it is not known, as for an SVG |
 
 ### Where the Path Goes
 
@@ -146,6 +200,56 @@ one as text, with **View: Reopen Editor With...**, before you paste into it.
 Cells copied from a spreadsheet are on the clipboard as a picture and as text.
 An editor gets the picture then, and any other place gets the text.
 
+**Paste Image** is also in the context menu of the terminal, and of documents
+that have a syntax for images. It has the ordinary **Paste** next to it, so it
+is about images only: it takes the picture where there is text as well, and
+pastes nothing where there is no image. On Windows, a right-click in the
+terminal pastes text at once; hold `Shift` to open the menu.
+
+### Where Images Are Saved
+
+Images go into `clipshot.saveDirectory` in the workspace folder, which is
+`.clipshot`, under the name that `clipshot.fileName.pattern` gives them. Both
+can contain variables:
+
+| Variable | Meaning | In the directory | In the name |
+| --- | --- | --- | --- |
+| `${documentRelativeDirName}` | Folder of the document, from the workspace folder | Yes | No |
+| `${documentBaseName}` | Name of the document, without its extension | Yes | Yes |
+| `${documentFileName}` | Name of the document | Yes | Yes |
+| `${documentExtName}` | Extension of the document | Yes | Yes |
+| `${yyyy}`, `${MM}`, `${dd}` | Year, month and day | Yes | Yes |
+| `${HH}`, `${mm}`, `${ss}` | Hour, minute and second | Yes | Yes |
+| `${seq3}` | Sequence number, `clipshot.fileName.sequenceDigits` wide | No | Yes |
+
+The ones for the document have the names that VS Code gives them in
+`markdown.copyFiles.destination`. In the terminal, and in a document that has
+never been saved, they stand for nothing: a part of the directory that comes out
+empty is left out, and the name of an image has `image` in it instead.
+
+Like every setting of ClipShot, these can be different for a language, and for
+a folder of the workspace:
+
+```jsonc
+{
+  // A folder next to each document
+  "clipshot.saveDirectory": "${documentRelativeDirName}/images",
+  // One folder for everything in LaTeX
+  "[latex]": {
+    "clipshot.saveDirectory": "figures"
+  }
+}
+```
+
+In a workspace with several folders, images go into the one that holds the
+document, or that the shell in the terminal is in. In a window without a
+folder, the folder of the document takes its place.
+
+Saving never replaces an existing file. If the name is taken — a pattern
+without `${ss}` repeats, as the sequence number counts within each second —
+`${seq3}` moves on to the next free number, and a pattern without it gets `_1`,
+`_2`, … before the extension. The path inserted is the name actually saved.
+
 ### Image Files
 
 Image files can be copied too, in your file manager or in VS Code's Explorer
@@ -161,15 +265,18 @@ always converted, because few browsers show one.
 
 ### In the Terminal
 
-There is no file type to read here, so `auto` produces the bare path rather
-than Markdown or HTML. Pin `clipshot.insert.format` if you want a specific one
-in the terminal too. A path containing a space arrives quoted.
+There is no file type to read here, so `auto` produces the path alone. Pin
+`clipshot.insert.format` if you want a reference in the terminal too. A path
+containing a space arrives quoted.
 
-A shell needs the path as text, and ClipShot types it. Command-line AI tools
-that attach images look for the full path of one in what is *pasted*, and leave
-a path that is typed as text. So while VS Code recognizes such a tool in the
-terminal, ClipShot pastes the full path instead. `clipshot.terminal.delivery`
-changes that:
+A shell needs the path as text, and ClipShot types it. The path starts from the
+folder that the shell is in, where VS Code knows it, and otherwise from the
+workspace folder.
+
+Command-line AI tools that attach images look for the full path of one in what
+is *pasted*, and leave a path that is typed as text. So while VS Code recognizes
+such a tool in the terminal, ClipShot pastes the full path instead.
+`clipshot.terminal.delivery` changes that:
 
 | Value | What the terminal gets |
 | --- | --- |
@@ -184,6 +291,20 @@ another, or it closed — the path goes to the clipboard instead.
 Set `clipshot.terminal.target` to `clipboard` if you would rather ClipShot did
 not write into whatever is running in your terminal; the path goes to the
 clipboard there as well. The image is saved either way.
+
+A screenshot for an AI tool is often of no use a day later, while the images of
+your documents belong in the repository. With `clipshot.terminal.saveDirectory`
+the two go into different folders, and one of them can be in your `.gitignore`:
+
+```jsonc
+{
+  "clipshot.saveDirectory": "docs/images",
+  "clipshot.terminal.saveDirectory": ".clipshot"
+}
+```
+
+Some AI tools leave out what Git ignores. If yours does not find the image, use
+a folder that is not ignored.
 
 ### In a Remote Window
 
@@ -200,48 +321,36 @@ Until then, it runs on the remote machine, which has no access to your
 clipboard: an image can be pasted into an editor, where VS Code hands it over,
 but not in the terminal or anywhere else.
 
-### Using Another Shortcut
+### Taking a Paste Back
 
-VS Code opens the Markdown preview with `Ctrl+Shift+V`, and ClipShot leaves it
-that while there is no image on the clipboard. To keep the two apart, give
-ClipShot a shortcut of its own: run **Preferences: Open Keyboard Shortcuts
-(JSON)** and add
+The notification for an image in a document has an **Undo** button. It takes
+the reference out of the document again and moves the image to the trash, also
+after you have typed something else. The undo of the editor takes your typing
+back first, and leaves the image in the folder. A remote machine has no trash,
+and the image is deleted there.
 
-```jsonc
-[
-  // On macOS: "cmd+shift+v"
-  { "key": "ctrl+shift+v", "command": "-clipshot.pasteImage" },
-  { "key": "shift+alt+v", "command": "clipshot.pasteImage", "when": "editorTextFocus" },
-  {
-    "key": "shift+alt+v",
-    "command": "clipshot.pasteImage",
-    "when": "terminalFocus",
-    "args": { "surface": "terminal" }
-  }
-]
-```
+Nothing is undone if the reference has been changed since, and an image that the
+document refers to in another place as well is kept.
 
-`args` tells ClipShot that the terminal has the focus, which an extension cannot
-find out by itself. Without it, the path goes into the editor.
+### Finding Unused Images
 
-### File Name Pattern Tokens
+An image whose reference you delete stays in its folder, and so does one that
+went to the terminal. **ClipShot: Find Unused Images** in the Command Palette
+goes through the folders that ClipShot saves to, and lists the images that no
+file in the workspace mentions, the latest first, with their size and date. The
+eye shows one of them, and what you choose goes into the trash. Where there is
+no trash, as on a remote machine, you are asked before an image is deleted.
+Symbolic links are left out.
 
-`clipshot.fileName.pattern` accepts:
+An image counts as used if its name is anywhere in a text file, whatever the
+path in front of it, or in a document that you have not saved yet. A few files
+are not looked into, so have a look at the list before you delete anything:
 
-| Token | Meaning |
-| --- | --- |
-| `${yyyy}` | 4-digit year |
-| `${MM}` | 2-digit month |
-| `${dd}` | 2-digit day |
-| `${HH}` | 2-digit hour |
-| `${mm}` | 2-digit minute |
-| `${ss}` | 2-digit second |
-| `${seq3}` | Sequence number, `clipshot.fileName.sequenceDigits` wide |
-
-Saving never replaces an existing file. If the name is taken — a pattern
-without `${ss}` repeats, as the sequence number counts within each second —
-`${seq3}` moves on to the next free number, and a pattern without it gets `_1`,
-`_2`, … before the extension. The path inserted is the name actually saved.
+- `node_modules`, `.git`, and what `files.exclude` hides in your settings
+- Files over 20 MB, and ones that cannot be read. The list says how many there were
+- Files that are no text, such as a PDF or a Word document
+- Anything outside the workspace, and the other branches of a repository. An image
+  that only a document there mentions is in the list
 
 ### Resizing
 
@@ -270,22 +379,62 @@ the settings editor and the other dimension scales freely.
 }
 ```
 
-`clipshot.resize.preset` overrides both bounds when set. `ai-optimized` caps at
-1200×1200, which is the useful one for pasting into a chat where image size
-becomes token cost.
+`clipshot.resize.preset` takes the place of both bounds when set. They are made
+for pasting into a chat, where the size of an image becomes token cost:
+
+| Preset | Bounds | For |
+| --- | --- | --- |
+| `compact` | 1200×1200 | The fewest tokens. `ai-optimized` is the same |
+| `standard` | 1568×1568 | The size that many AI models look at without making it smaller |
+| `detail` | 2576×2576 | Small text, and AI models that take large images |
 
 ```jsonc
 {
   "clipshot.resize.mode": "fit",
-  "clipshot.resize.preset": "ai-optimized"
+  "clipshot.resize.preset": "standard"
 }
 ```
+
+### Output Format
+
+`clipshot.output.format` is `png` by default, which keeps every pixel as it is.
+Two settings make screenshots smaller without blurring the text on them:
+
+- `clipshot.output.webpLossless`, with the format set to `webp`, keeps every pixel as well, in a file that is usually smaller than a PNG
+- `clipshot.output.pngPalette` saves PNG images with 256 colors at most, where that makes the file smaller. A screenshot of text or code hardly changes; a photo or a gradient does
+
+`jpeg`, and `webp` without `webpLossless`, are for photos. Their quality is in
+`clipshot.output.jpegQuality` and `clipshot.output.webpQuality`.
+
+### Using Another Shortcut
+
+VS Code opens the Markdown preview with `Ctrl+Shift+V`, and ClipShot leaves it
+that while there is no image on the clipboard. To keep the two apart, give
+ClipShot a shortcut of its own: run **Preferences: Open Keyboard Shortcuts
+(JSON)** and add
+
+```jsonc
+[
+  // On macOS: "cmd+shift+v"
+  { "key": "ctrl+shift+v", "command": "-clipshot.pasteImage" },
+  { "key": "shift+alt+v", "command": "clipshot.pasteImage", "when": "editorTextFocus" },
+  {
+    "key": "shift+alt+v",
+    "command": "clipshot.pasteImage",
+    "when": "terminalFocus",
+    "args": { "surface": "terminal" }
+  }
+]
+```
+
+`args` tells ClipShot that the terminal has the focus, which an extension cannot
+find out by itself. Without it, the path goes into the editor.
 
 ---
 
 ## Known Limitations
 
-- **A workspace folder must be open.** There is nowhere to save the image otherwise, and the extension says so rather than picking a directory for you
+- **Without a folder open, only a saved document can take an image.** It is saved next to that document then. For the terminal, and for a document that has never been saved, there is no such place, and the extension says so rather than picking a directory for you
 - **Trusted workspaces only.** ClipShot writes files, which is not something to do in a window you have told VS Code not to trust
 - **Resizing and format conversion need the bundled `sharp` binary.** If it fails to load on your platform, the paste still works — the image is saved as the clipboard gave it, at its original size and in its original format, and the output channel says why
 - **Outside an editor, the clipboard is read through a platform tool** (see [How It Works](#how-it-works)); an application that puts an image on the clipboard in an unusual format may not be recognized
@@ -302,28 +451,36 @@ becomes token cost.
 | --- | --- | --- |
 | `clipshot.enabled` | `true` | Enable or disable the extension. While it is off, the shortcut is VS Code's own |
 | `clipshot.logLevel` | `info` | Floor for the *ClipShot* output channel. VS Code's own log level applies first — see [Troubleshooting](#troubleshooting) |
-| `clipshot.saveDirectory` | `.clipshot` | Where images go, relative to the workspace root — in a multi-root workspace, the root of the folder holding the file you paste into |
-| `clipshot.fileName.pattern` | `image_${yyyy}${MM}${dd}_${HH}${mm}${ss}_${seq3}` | File name pattern |
+| `clipshot.saveDirectory` | `.clipshot` | Where images go, from the workspace folder — see [Where Images Are Saved](#where-images-are-saved) |
+| `clipshot.fileName.pattern` | `image_${yyyy}${MM}${dd}_${HH}${mm}${ss}_${seq3}` | Name of an image, without the extension |
 | `clipshot.fileName.sequenceDigits` | `3` | Width of `${seq3}`, 1–6 |
 | `clipshot.output.format` | `png` | `png` / `jpeg` / `webp`. With `png`, an image *file* keeps its own format — see [Image Files](#image-files) |
 | `clipshot.output.jpegQuality` | `80` | JPEG quality, 1–100 |
 | `clipshot.output.webpQuality` | `80` | WebP quality, 1–100 |
+| `clipshot.output.webpLossless` | `false` | Save WebP without any loss. `webpQuality` is not used then |
+| `clipshot.output.pngPalette` | `false` | Save PNG with 256 colors at most, where that makes the file smaller |
 | `clipshot.resize.mode` | `off` | `off` / `fit` |
 | `clipshot.resize.maxWidth` | `1200` | Width bound in pixels, 1–16384, or `null` for no limit |
 | `clipshot.resize.maxHeight` | `1200` | Height bound in pixels, 1–16384, or `null` for no limit |
-| `clipshot.resize.preset` | `null` | `ai-optimized` caps at 1200×1200 and overrides both bounds |
-| `clipshot.insert.format` | `auto` | `auto` / `path` / `markdown` / `html` |
+| `clipshot.resize.preset` | `null` | `compact` / `standard` / `detail` / `ai-optimized`, in place of both bounds — see [Resizing](#resizing) |
+| `clipshot.insert.format` | `auto` | `auto` / `path` / `markdown` / `html` / `asciidoc` / `restructuredtext` / `latex` / `typst` |
+| `clipshot.insert.template` | *(empty)* | Text of your own to insert — see [A Template of Your Own](#a-template-of-your-own) |
 | `clipshot.insert.altSource` | `filename` | `filename` / `literal` |
-| `clipshot.insert.altLiteral` | `image` | Alt text when `altSource` is `literal` |
-| `clipshot.limits.maxFileSizeMB` | `10` | Largest image to save, 1–100 MB |
+| `clipshot.insert.altLiteral` | `image` | Alternative text when `altSource` is `literal` |
+| `clipshot.insert.selectAlt` | `false` | Select the alternative text after a paste, to type over it |
+| `clipshot.limits.maxFileSizeMB` | `10` | Largest image to save, 1–100 MB, after resizing and conversion |
 | `clipshot.notifications.level` | `all` | `all` / `errors` / `none` |
 | `clipshot.terminal.registerShortcut` | `true` | Add `clipshot.pasteImage` to `terminal.integrated.commandsToSkipShell` so `Ctrl+Shift+V` reaches ClipShot in the integrated terminal — see [Troubleshooting](#troubleshooting) |
 | `clipshot.terminal.target` | `terminal` | Where the path goes with a terminal focused: `terminal` puts it in, `clipboard` leaves it for `Ctrl+V` |
 | `clipshot.terminal.delivery` | `auto` | `auto` / `type` / `paste` — see [In the Terminal](#in-the-terminal) |
+| `clipshot.terminal.saveDirectory` | *(empty)* | Where images go that you paste into the terminal. Empty for `clipshot.saveDirectory` |
 
 A value outside its documented range is clamped rather than rejected: a
 `jpegQuality` of `200` becomes `100`, not the default. The output channel says
 what happened.
+
+Each of these can be set for a workspace folder, and for a language, as in
+`"[markdown]": { … }`.
 
 ---
 
@@ -340,7 +497,7 @@ the tool each platform provides:
 
 | Platform | Tool |
 | --- | --- |
-| Windows | PowerShell (`Get-Clipboard`, via .NET's clipboard API) |
+| Windows | PowerShell, through .NET's clipboard API |
 | macOS | `pngpaste` when installed, otherwise `osascript` and NSPasteboard |
 | Linux | `wl-paste` on Wayland, `xclip` on X11 — whichever is present |
 
@@ -369,10 +526,10 @@ tools, of code, of documents — so the design keeps it in your workspace.
 - **No Network**: The extension makes no network requests and contains no networking code. Nothing about the image is sent to a service, and there is nothing to opt out of. In a remote window the image has to get to the workspace on the other machine; VS Code takes it there, over the connection it has open
 - **No Telemetry**: No usage data is collected
 - **Nothing Variable On A Command Line**: The clipboard scripts are constants — Base64-encoded and passed as `-EncodedCommand` on Windows, single-quote escaped on macOS. The one value that changes per paste, the temporary file path, travels in an environment variable, so there is no string for it to be injected into. Where a tool does take a variable argument it is invoked with an argument array rather than a shell string
-- **Path Confinement**: The destination is resolved with `realpath` and checked to be inside the workspace, so neither a crafted file-name pattern nor a symlink can write outside it. In a remote window, where an extension cannot find out where a link leads, a save directory reached through one is refused
+- **Path Confinement**: The destination is resolved with `realpath` and checked to be inside the workspace, or inside the folder of the document where none is open, so neither a crafted file-name pattern nor a symlink can write outside it. In a remote window, where an extension cannot find out where a link leads, a save directory reached through one is refused
 - **Random Temporary Names**: Temporary files use 16 bytes from `crypto.randomBytes`, and are removed on both the success and failure paths
 - **Metadata**: A screenshot, or any other picture that is not a file, is saved without metadata. A copied *file* is saved as it is, and a photo can say when and where it was taken; converting or resizing it leaves that out
-- **Size Limit**: An image larger than `clipshot.limits.maxFileSizeMB` is refused before it is written
+- **Size Limit**: An image that is larger than `clipshot.limits.maxFileSizeMB` after resizing and conversion is refused before it is written, and one over 100 MB before it is looked into
 - **Trusted Workspaces Only**: The extension declares that it needs a trusted workspace, because it writes files into one
 
 Worth being explicit about the limits: spawning a platform clipboard tool means
@@ -423,7 +580,7 @@ six.
 
 ### Any Platform
 
-- **"No workspace folder open"**: ClipShot saves into the workspace, so it needs one. Open a folder and try again
+- **"There is no folder for the image"**: ClipShot saves into the workspace, or next to a document that has been saved. Open a folder, or save the document, and try again
 - **Path not inserted, but the image was saved**: Nothing had focus that ClipShot could write to. The path was copied to the clipboard instead — press `Ctrl+V`
 - **The path went into an editor instead of the terminal**: The shortcut in your own `keybindings.json` does not say that it was pressed in the terminal. Give it an entry for the terminal as well — see [Using Another Shortcut](#using-another-shortcut)
 - **The Markdown preview opened instead of a paste**: The clipboard holds no image, and that is what the shortcut does in VS Code then. Paste text with `Ctrl+V`
