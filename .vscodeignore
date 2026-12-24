@@ -25,6 +25,10 @@ osv-scanner.toml
 # inlines it into dist/extension.js, so shipping it too would be dead weight.
 work/**
 
+# Pictures of the README, which are loaded from the repository
+images/**
+!images/icon.png
+
 # Documentation (keep README)
 CONTRIBUTING.md
 PROJECT_GUIDE.md

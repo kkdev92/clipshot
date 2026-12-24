@@ -12,6 +12,8 @@ Images are processed on your machine and saved in your workspace. Nothing is upl
 
 > **Status:** Active (best-effort maintenance)
 
+![Two screenshots are pasted into Markdown release notes with Ctrl+Shift+V, and appear in the preview beside them](images/paste-into-markdown.gif)
+
 ---
 
 ## Table of Contents
@@ -341,6 +343,8 @@ file in the workspace mentions, the latest first, with their size and date. The
 eye shows one of them, and what you choose goes into the trash. Where there is
 no trash, as on a remote machine, you are asked before an image is deleted.
 Symbolic links are left out.
+
+![The list of unused images, with two of them chosen and one shown behind it](images/find-unused-images.png)
 
 An image counts as used if its name is anywhere in a text file, whatever the
 path in front of it, or in a document that you have not saved yet. A few files
