@@ -182,6 +182,19 @@ describe('referTo, in the format of the document', () => {
   });
 
   it.each([
+    // In front of the bracket or the quote, a backslash would escape it
+    ['See |C:\\shots\\|', `image:${UP}[C:\\shots\\ ]`],
+    ['See |Shots, in C:\\|', `image:${UP}["Shots, in C:\\ "]`],
+    ['|Shots, in C:\\|', `image::${UP}["Shots, in C:\\ "]`],
+    // Anywhere else it is a character like any other
+    ['See |C:\\shots [1]|', `image:${UP}[C:\\shots [1\\]]`],
+    // The text would be no more than what is in the single quotes
+    ["|'Save' button|", `image::${UP}["'Save' button"]`],
+  ])('has a text in AsciiDoc that ends where it should: %s', (marked, expected) => {
+    expect(pasteAt('asciidoc', marked).text).toBe(expected);
+  });
+
+  it.each([
     ['a line of its own', 'Text\n\n|\n\nText', '', ''],
     ['the end of a paragraph', 'Text|\n\nText', '\n\n', ''],
     ['the start of one', '|Text', '', '\n\n'],

@@ -56,7 +56,7 @@ export const FORMATS: Readonly<Record<ReferenceFormat, Format>> = {
     reference: ({ path, alt, isAlone }) =>
       isAlone
         ? withAlt(`image::${path}[`, quoteAsciidoc(alt), ']')
-        : withAlt(`image:${path}[`, quoteAsciidoc(alt).replace(/\]/g, '\\]'), ']'),
+        : withAlt(`image:${path}[`, escapeAsciidoc(quoteAsciidoc(alt), ']'), ']'),
   },
   restructuredtext: {
     beforePath: /\b(?:image|figure)::\s+$/,
@@ -150,9 +150,24 @@ function escapeHtmlAttribute(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-/** Without quotes around it, the text would end at a comma. */
+/**
+ * Without quotes around it, the text would end at a comma, or after the words in
+ * single quotes that it starts with.
+ */
 function quoteAsciidoc(text: string): string {
-  return /[,="]/.test(text) ? `"${text.replace(/"/g, '\\"')}"` : text;
+  return /[,="]|^\s*'/.test(text) ? `"${escapeAsciidoc(text, '"')}"` : text;
+}
+
+/**
+ * Escape the character that ends a text in AsciiDoc
+ *
+ * A backslash is an ordinary character there, except in front of that one, so it
+ * is not doubled. At the end of the text a space goes after it, or it would
+ * escape the character that is meant to end the text.
+ */
+function escapeAsciidoc(text: string, end: '"' | ']'): string {
+  const escaped = text.replaceAll(end, `\\${end}`);
+  return escaped.endsWith('\\') ? `${escaped} ` : escaped;
 }
 
 function escapeTypst(text: string): string {
