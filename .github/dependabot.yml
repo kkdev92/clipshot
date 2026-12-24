@@ -24,28 +24,19 @@ updates:
 
       # @types/vscode moves by hand, in the same change as engines.vscode:
       # `vsce package` refuses types newer than the floor, so a bump on its own
-      # turns the package lane red. The floor follows @kkdev92/vscode-ext-kit's,
-      # which rises when the kit starts using an API older VS Code lacks, not
-      # whenever new types are published. Raise both when a kit release raises
-      # its floor, or when this extension needs a newer API itself.
+      # turns the package lane red. The floor is @kkdev92/vscode-ext-kit's, which
+      # rises when the kit starts using an API older VS Code lacks, or the one
+      # this extension needs itself, whichever is newer. Today it is the second:
+      # 1.147 is the first release that waits for `editor.action.pasteAs`. No
+      # types were published for it, so those of 1.146 stay.
       - dependency-name: "@types/vscode"
-
-      # @kkdev92/vscode-ext-kit 7.3.0 raised the kit's floor to VS Code 1.146,
-      # and the kit is bundled into the extension, so taking 7.3 or later means
-      # raising engines.vscode and @types/vscode to ^1.146.0 in the same change
-      # (the manifest test fails otherwise). That floor change is not being made
-      # yet, so updates stop below 7.3.0; 7.2.0 is the newest release on the
-      # current floor. Remove this entry in the change that raises the floor.
-      - dependency-name: "@kkdev92/vscode-ext-kit"
-        versions:
-          - ">=7.3.0"
 
       # @types/node majors: these types decide what Node API the code may compile
       # against, so they must not exceed the Node of the oldest VS Code this
-      # extension accepts. `engines.vscode: ^1.138.0` makes that VS Code 1.138,
-      # whose extension host is Electron 42.10.0 with Node 24.18.1 (`target` in
-      # microsoft/vscode's .npmrc at the 1.138.0 tag, then Electron's release
-      # list). A bump past that passes CI — nothing reaches for a newer API *yet*
+      # extension accepts. `engines.vscode: ^1.147.0` makes that VS Code 1.147,
+      # whose extension host is Electron 43.8.9 with Node 24.22.1 (`target` in
+      # microsoft/vscode's package.json at the 1.147.0 tag, then Electron's
+      # release list). A bump past that passes CI — nothing reaches for a newer API *yet*
       # — which is precisely why CI cannot be what catches it. Same rule as
       # @types/vscode, where the types floor is also the ceiling. Revisit when
       # the floor moves, and look up the new floor's Node the same way.

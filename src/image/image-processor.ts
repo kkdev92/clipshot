@@ -1,14 +1,24 @@
 /**
- * Image processor using Sharp
- * Handles format conversion, optimization, and metadata extraction
+ * Image processor
+ *
+ * Saves an image as it came where that is what was asked for, and decodes it
+ * with Sharp only to convert it, to resize it, or to compress it better.
  */
 
 import * as path from 'path';
-import type { ImageFormat, ProcessedImage, ImageDimensions, ResizeMode, Logger } from '../core/types';
-import { ImageProcessingError, FileSizeLimitError } from '../core/errors';
-import { LIMITS, PNG_SIGNATURE, JPEG_SIGNATURE } from '../core/constants';
+import type {
+  ImageFormat,
+  ProcessedImage,
+  ImageDimensions,
+  ResizeMode,
+  SavedFormat,
+  Logger,
+} from '../core/types';
+import { ImageProcessingError, FileSizeLimitError, toErrorFields } from '../core/errors';
+import { detectImageFormat, type DetectedFormat } from './image-format';
 import { PathGenerator } from './path-generator';
 import { FileWriter } from './file-writer';
+import { isFastCompressedPng, readPngDimensions, stripPng } from './png';
 
 // Sharp is dynamically imported to handle cases where it's not available
 
@@ -27,7 +37,8 @@ type OutputInfo = {
  * Sharp instance type for processing pipeline
  */
 type SharpInstance = {
-  metadata(): Promise<{ width?: number; height?: number; format?: string }>;
+  metadata(): Promise<{ autoOrient: ImageDimensions }>;
+  autoOrient(): SharpInstance;
   resize(width?: number | null, height?: number | null, options?: {
     fit?: 'contain' | 'cover' | 'fill' | 'inside' | 'outside';
     withoutEnlargement?: boolean;
@@ -110,6 +121,51 @@ export interface ImageProcessorOptions {
   maxWidth: number | null;
   /** Maximum height in pixels (null = no limit) */
   maxHeight: number | null;
+  /**
+   * Whether the image is a file that was copied (default false)
+   *
+   * Somebody chose the format of such an image, so it stays in it unless the
+   * settings name another one. A photo would be several times its size as a
+   * PNG, which is what `format` says when nobody has touched the setting.
+   */
+  isFile?: boolean;
+}
+
+/** An image ready to be written, and what it is. */
+interface EncodedImage {
+  readonly buffer: Buffer;
+  /** Null when nothing had to know them. */
+  readonly dimensions: ImageDimensions | null;
+  readonly format: SavedFormat;
+}
+
+/**
+ * Formats that a browser shows and that are never decoded here. An animation
+ * would stop and a drawing would turn into pixels; the other two Sharp does
+ * not read.
+ */
+const NEVER_DECODED: ReadonlySet<DetectedFormat> = new Set(['gif', 'svg', 'bmp', 'ico']);
+
+/** The format an image is saved in, from what it is and what the settings say. */
+function formatToSave(source: DetectedFormat | null, options: ImageProcessorOptions): SavedFormat {
+  if (options.isFile !== true || source === null || source === 'tiff') {
+    return options.format;
+  }
+  return NEVER_DECODED.has(source) || options.format === 'png' ? source : options.format;
+}
+
+/** Whether the settings limit the size of an image at all. */
+function isBounded(options: ImageProcessorOptions): boolean {
+  return options.resizeMode === 'fit' && (options.maxWidth !== null || options.maxHeight !== null);
+}
+
+/** Whether an image of this size has to be made smaller. */
+function exceedsBounds(size: ImageDimensions, options: ImageProcessorOptions): boolean {
+  return (
+    isBounded(options) &&
+    ((options.maxWidth !== null && size.width > options.maxWidth) ||
+      (options.maxHeight !== null && size.height > options.maxHeight))
+  );
 }
 
 /**
@@ -154,7 +210,7 @@ export class ImageProcessor {
     }
 
     // Process the image
-    const { processedBuffer, dimensions, format } = await this.processImage(imageBuffer, options);
+    const { buffer: processedBuffer, dimensions, format } = await this.encode(imageBuffer, options);
 
     this.logger?.debug('Image processed', {
       outputSize: processedBuffer.length,
@@ -203,27 +259,106 @@ export class ImageProcessor {
   }
 
   /**
-   * Process image buffer (convert format, optimize)
+   * Turn an image into the bytes to save
    *
-   * Attempts to use Sharp for full processing capabilities.
-   * Falls back to pass-through mode if Sharp is unavailable.
+   * An image is decoded for a reason only: another format, a smaller size, or
+   * a better compression. When Sharp cannot load, it is saved as it came,
+   * whatever was asked for.
    *
    * @param buffer - Raw image data buffer
-   * @param options - Processing options (format, quality)
-   * @returns Processed buffer, its dimensions, and the format it is in
+   * @param options - Processing options (format, quality, size)
    */
-  private async processImage(
-    buffer: Buffer,
-    options: ImageProcessorOptions
-  ): Promise<{ processedBuffer: Buffer; dimensions: ImageDimensions | null; format: ImageFormat }> {
-    const sharp = await loadSharp();
+  private async encode(buffer: Buffer, options: ImageProcessorOptions): Promise<EncodedImage> {
+    const source = detectImageFormat(buffer);
+    const format = formatToSave(source, options);
 
-    if (sharp) {
-      this.logger?.debug('Using Sharp for image processing');
-      return { ...(await this.processWithSharp(sharp, buffer, options)), format: options.format };
-    } else {
-      this.logger?.debug('Sharp not available, using fallback processing');
-      return this.processWithoutSharp(buffer, options);
+    const received = source === format ? this.takeAsReceived(buffer, format, options) : null;
+    if (received !== null && !(await this.mustShrink(received, options))) {
+      return options.isFile !== true && isFastCompressedPng(received.buffer)
+        ? this.compressAgain(received, options)
+        : received;
+    }
+
+    const sharp = await loadSharp();
+    if (sharp === null) {
+      this.reportMissingSharp();
+      return received ?? this.processWithoutSharp(buffer, source, options);
+    }
+    return this.processWithSharp(sharp, buffer, {
+      ...options,
+      format: format === 'jpeg' || format === 'webp' ? format : options.format,
+    });
+  }
+
+  /**
+   * An image that is in the right format already, without decoding it
+   *
+   * A copied file is saved byte for byte. An image that came as data has its
+   * metadata left out: a PNG by leaving it out of the copy, a JPEG or WebP
+   * image, which returns null here, by being written with the quality of the
+   * settings.
+   */
+  private takeAsReceived(
+    buffer: Buffer,
+    format: SavedFormat,
+    options: ImageProcessorOptions
+  ): EncodedImage | null {
+    if (options.isFile === true) {
+      return { buffer, dimensions: readPngDimensions(buffer), format };
+    }
+    const png = format === 'png' ? stripPng(buffer) : null;
+    return png === null ? null : { ...png, format };
+  }
+
+  /** Whether an image that could be saved as it is has to be made smaller first. */
+  private async mustShrink(image: EncodedImage, options: ImageProcessorOptions): Promise<boolean> {
+    if (!isBounded(options) || NEVER_DECODED.has(image.format)) {
+      return false;
+    }
+    const size = image.dimensions ?? (await this.measure(image.buffer));
+    return size !== null && exceedsBounds(size, options);
+  }
+
+  /** Width and height as the image is shown, or null when nothing can tell. */
+  private async measure(buffer: Buffer): Promise<ImageDimensions | null> {
+    const sharp = await loadSharp();
+    if (sharp === null) {
+      this.reportMissingSharp();
+      return null;
+    }
+    try {
+      return (await sharp.default(buffer).metadata()).autoOrient;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Compresses a PNG that was written in a hurry, and keeps the smaller of the two. */
+  private async compressAgain(
+    received: EncodedImage,
+    options: ImageProcessorOptions
+  ): Promise<EncodedImage> {
+    const sharp = await loadSharp();
+    if (sharp === null) {
+      return received;
+    }
+    try {
+      const again = await this.processWithSharp(sharp, received.buffer, options);
+      return again.buffer.length < received.buffer.length ? again : received;
+    } catch (error) {
+      // What came can be saved, so a second pass that fails is no reason to
+      // fail the paste
+      this.logger?.warn('Could not compress the image again', toErrorFields(error));
+      return received;
+    }
+  }
+
+  /** Says why nothing is converted or resized, and what Sharp failed on. */
+  private reportMissingSharp(): void {
+    this.logger?.warn('Sharp is not available - resize and format conversion will be skipped');
+    const loadError = getSharpLoadError();
+    if (loadError !== null && loadError !== undefined) {
+      this.logger?.error('Sharp failed to load', loadError, { context: 'sharp-load' });
     }
   }
 
@@ -265,10 +400,11 @@ export class ImageProcessor {
     sharp: SharpModule,
     buffer: Buffer,
     options: ImageProcessorOptions
-  ): Promise<{ processedBuffer: Buffer; dimensions: ImageDimensions | null }> {
+  ): Promise<EncodedImage> {
     try {
-      // Create single Sharp pipeline for efficient processing
-      let pipeline = sharp.default(buffer);
+      // Create single Sharp pipeline for efficient processing. A photo says
+      // which way up it is in its metadata, which is not written: turn it first.
+      let pipeline = sharp.default(buffer).autoOrient();
 
       // Apply resize if mode is 'fit' and dimensions are specified
       if (options.resizeMode === 'fit' && (options.maxWidth !== null || options.maxHeight !== null)) {
@@ -295,7 +431,7 @@ export class ImageProcessor {
           ? { width: info.width, height: info.height }
           : null;
 
-      return { processedBuffer, dimensions };
+      return { buffer: processedBuffer, dimensions, format: options.format };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new ImageProcessingError(
@@ -346,10 +482,11 @@ export class ImageProcessor {
    * - Passes through the original buffer without format conversion, in the
    *   format it is in
    *
-   * Note: Format conversion and resize are NOT available in this mode.
-   * The caller should check isSharpAvailable() and warn the user if needed.
+   * Note: Format conversion and resize are NOT available in this mode, which
+   * the caller has logged.
    *
    * @param buffer - Raw image data buffer
+   * @param source - The format it is in
    * @param options - Processing options (format conversion/resize not supported)
    * @returns Original buffer, extracted dimensions (if PNG), and its format
    * @throws ImageProcessingError if buffer is not a valid image, or not one
@@ -357,147 +494,39 @@ export class ImageProcessor {
    */
   private processWithoutSharp(
     buffer: Buffer,
+    source: DetectedFormat | null,
     options: ImageProcessorOptions
-  ): { processedBuffer: Buffer; dimensions: ImageDimensions | null; format: ImageFormat } {
-    // Without Sharp, we can only pass through the original buffer
-    // Resize and format conversion are skipped - caller warned via isSharpAvailable()
-    // Try to extract dimensions from PNG header if it's a PNG
-    const dimensions = this.extractPngDimensions(buffer);
-
-    // Validate the buffer looks like an image
-    if (!this.validateImageBuffer(buffer)) {
+  ): EncodedImage {
+    if (source === null) {
       throw new ImageProcessingError('Invalid image data', 'The clipboard data is not a valid image');
     }
 
     // The buffer is returned as-is, so it is saved as the format it is in:
     // named for the requested format, a PNG would sit behind a .jpeg extension
-    const format = this.detectFormat(buffer);
-    if (format === null) {
+    if (source === 'tiff' || source === 'bmp') {
       throw new ImageProcessingError(
-        'Sharp is not available, and the clipboard image is neither PNG nor JPEG',
+        `Sharp is not available, and the image is ${source.toUpperCase()}`,
         'This image has to be converted to be saved, and the bundled sharp binary did not load'
       );
     }
-    if (format !== options.format) {
-      this.logger?.warn(`Saving the image as ${format}: converting it to ${options.format} needs Sharp`);
+    if (source !== options.format) {
+      this.logger?.warn(`Saving the image as ${source}: converting it to ${options.format} needs Sharp`);
     }
-    return { processedBuffer: buffer, dimensions, format };
+    const png = source === 'png' ? stripPng(buffer) : null;
+    return { buffer, dimensions: readPngDimensions(buffer), ...png, format: source };
   }
 
   /**
-   * The format a buffer is in, from its magic bytes, if it can be saved as it is
+   * Start loading Sharp when no image can be saved without it
+   *
+   * Loading takes a moment, and so does a clipboard tool: they can run at the
+   * same time. With settings that leave most images as they are, there is
+   * nothing to load it for.
    */
-  private detectFormat(buffer: Buffer): 'png' | 'jpeg' | null {
-    if (buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-      return 'png';
+  prepare(options: ImageProcessorOptions): void {
+    if (options.format !== 'png' || isBounded(options)) {
+      void this.isSharpAvailable();
     }
-    if (buffer.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE)) {
-      return 'jpeg';
-    }
-    return null;
-  }
-
-  /**
-   * Extract dimensions from PNG IHDR chunk
-   *
-   * Parses the PNG file format to extract width and height from
-   * the IHDR (Image Header) chunk without using external libraries.
-   *
-   * PNG structure:
-   * - Bytes 0-7: PNG signature
-   * - Bytes 8-11: IHDR chunk length (always 13)
-   * - Bytes 12-15: IHDR chunk type
-   * - Bytes 16-19: Width (big-endian uint32)
-   * - Bytes 20-23: Height (big-endian uint32)
-   *
-   * @param buffer - Image data buffer
-   * @returns Image dimensions or null if not a valid PNG
-   */
-  private extractPngDimensions(buffer: Buffer): ImageDimensions | null {
-    // PNG signature: 89 50 4E 47 0D 0A 1A 0A
-    if (buffer.length < 24) {
-      return null;
-    }
-
-    // Check PNG signature
-    if (
-      buffer[0] !== 0x89 ||
-      buffer[1] !== 0x50 ||
-      buffer[2] !== 0x4e ||
-      buffer[3] !== 0x47
-    ) {
-      return null;
-    }
-
-    // IHDR chunk starts at byte 8
-    // Chunk structure: length (4 bytes) + type (4 bytes) + data + CRC (4 bytes)
-    // IHDR data: width (4 bytes) + height (4 bytes) + ...
-
-    try {
-      // Width is at offset 16, height at offset 20
-      const width = buffer.readUInt32BE(16);
-      const height = buffer.readUInt32BE(20);
-
-      // Sanity check: dimensions must be positive and within supported bounds
-      // Uses MAX_IMAGE_DIMENSION constant for consistency with validation limits
-      if (width > 0 && width <= LIMITS.MAX_IMAGE_DIMENSION && height > 0 && height <= LIMITS.MAX_IMAGE_DIMENSION) {
-        return { width, height };
-      }
-    } catch {
-      // Failed to read dimensions
-    }
-
-    return null;
-  }
-
-  /**
-   * Validate that buffer contains a recognized image format
-   *
-   * Checks the magic bytes (file signature) to identify supported formats:
-   * - PNG: 89 50 4E 47 (‰PNG)
-   * - JPEG: FF D8 FF
-   * - BMP: 42 4D (BM)
-   * - GIF: 47 49 46 38 (GIF8)
-   *
-   * @param buffer - Data buffer to validate
-   * @returns True if buffer starts with a recognized image signature
-   */
-  private validateImageBuffer(buffer: Buffer): boolean {
-    if (buffer.length < 8) {
-      return false;
-    }
-
-    // Check for PNG signature
-    if (
-      buffer[0] === 0x89 &&
-      buffer[1] === 0x50 &&
-      buffer[2] === 0x4e &&
-      buffer[3] === 0x47
-    ) {
-      return true;
-    }
-
-    // Check for JPEG signature
-    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-      return true;
-    }
-
-    // Check for BMP signature
-    if (buffer[0] === 0x42 && buffer[1] === 0x4d) {
-      return true;
-    }
-
-    // Check for GIF signature
-    if (
-      buffer[0] === 0x47 &&
-      buffer[1] === 0x49 &&
-      buffer[2] === 0x46 &&
-      buffer[3] === 0x38
-    ) {
-      return true;
-    }
-
-    return false;
   }
 
   /**

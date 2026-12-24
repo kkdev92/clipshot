@@ -40,9 +40,11 @@ Before reporting a problem or working on this project, read the [project guide](
 ## Features
 
 - **One Keystroke**: `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) saves the clipboard image and inserts a path at the cursor
-- **Non-Intrusive**: A dedicated shortcut, so ordinary paste keeps working exactly as it did
-- **Works in the Integrated Terminal**: With a terminal focused, the path is typed straight into it — ready for a CLI that takes an image path. Nothing is executed
-- **Format Aware**: Markdown gets `![alt](path)`, HTML gets `<img …>`, everything else gets the bare path
+- **Direct in an Editor**: The image comes from VS Code's own paste, so no clipboard tool has to start
+- **Image Files Too**: Copy one or several in your file manager or in the Explorer view. A file from outside the workspace is saved in its own format; one that is inside is linked, not copied
+- **Non-Intrusive**: A dedicated shortcut, so ordinary paste keeps working exactly as it did. With no image on the clipboard, it does what VS Code does with that shortcut
+- **Works in the Integrated Terminal**: A shell gets the path typed in, and a command-line AI tool gets it as a paste, which is where such tools take an image from. Nothing is executed
+- **Format Aware**: Markdown gets <code>![alt]&#40;path)</code>, HTML gets `<img …>`, everything else gets the bare path
 - **Resizing**: Fit images within bounds, or use the `ai-optimized` preset to cut the tokens an image costs in a chat
 - **Output Formats**: PNG, JPEG or WebP, with quality settings for the lossy two
 - **Cross-Platform**: Windows, macOS and Linux, on x64 and ARM64
@@ -78,7 +80,7 @@ npm run package
 
 ## Quick Start
 
-1. Copy an image to the clipboard — a screenshot, or **Copy Image** from a browser
+1. Copy an image to the clipboard — a screenshot, **Copy Image** from a browser, or an image file
 2. Put the cursor where the path should go
 3. Press `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS)
 4. The image is saved under `.clipshot/` and its relative path is inserted
@@ -108,8 +110,8 @@ just to end up in a document.
 
 The inserted reference depends on the file you are editing, in `auto` mode:
 
-- **Markdown** → `![filename](relative/path.png)`
-- **HTML** → `<img src="relative/path.png" alt="filename" />`
+- **Markdown** → <code>![filename]&#40;relative/path.png)</code>
+- **HTML** → <code>&lt;img src="relative/path.png" alt="filename" /></code>
 - **Anything else** → `relative/path.png`
 
 Set `clipshot.insert.format` to `path`, `markdown` or `html` to pin one instead.
@@ -117,24 +119,62 @@ Set `clipshot.insert.format` to `path`, `markdown` or `html` to pin one instead.
 the fixed string in `clipshot.insert.altLiteral`.
 
 The path in Markdown and HTML is relative to the file you paste into, so the
-image shows wherever that file sits; for a file on a different drive from the
-workspace, it is a `file:` URL. The bare path is relative to the workspace
-root, which is where a terminal usually starts. Characters a link cannot carry
-as they are, such as a space, a parenthesis or `#`, are percent-encoded.
+image shows wherever that file sits; in a cell of a notebook, it is relative to
+the notebook, and for a file on a different drive from the workspace, it is a
+`file:` URL. The bare path is relative to the workspace root, which is where a
+terminal usually starts. Characters a link cannot carry as they are, such as a
+space, a parenthesis or `#`, are percent-encoded.
 
 ### Where the Path Goes
 
 `Ctrl+Shift+V` puts the path wherever you pressed it:
 
-| You pressed it in | What happens |
-| --- | --- |
-| An editor | The path is inserted at the cursor, formatted for that file |
-| The integrated terminal | The path is typed into the terminal. No newline is sent, so nothing runs until you press Enter |
-| Anywhere else | The path goes to the clipboard and the notification says so — press `Ctrl+V` |
+| You pressed it in | With an image | Without one |
+| --- | --- | --- |
+| An editor | The path is inserted at the cursor, formatted for that file | The text is pasted. In a Markdown file, the preview opens |
+| The integrated terminal | The path goes into the terminal. No newline is sent, so nothing runs until you press Enter | The text is pasted the terminal's own way, with the question it can ask before several lines |
+| Anywhere else | The path goes to the clipboard and the notification says so — press `Ctrl+V` | The text is pasted |
 
-In a terminal there is no file type to read, so `auto` produces the bare path
-rather than Markdown or HTML. Pin `clipshot.insert.format` if you want a
-specific one there too. A path containing a space arrives quoted.
+The shortcut stays VS Code's own in the chat input, where it pastes as plain
+text, and on a selected notebook cell, where it pastes a cell above.
+
+ClipShot runs in the Agents window of VS Code too, and saves into the folder of
+the session you have open. Markdown and HTML files open rendered there: reopen
+one as text, with **View: Reopen Editor With...**, before you paste into it.
+
+Cells copied from a spreadsheet are on the clipboard as a picture and as text.
+An editor gets the picture then, and any other place gets the text.
+
+### Image Files
+
+Image files can be copied too, in your file manager or in VS Code's Explorer
+view, and pasted into an editor. Several files get a line each.
+
+| The file is | What happens |
+| --- | --- |
+| Outside the workspace | It is saved under `clipshot.saveDirectory` as it is, in its own format. It is converted only if you set `clipshot.output.format` to something other than `png`, and resized only if it exceeds the bounds you set |
+| In the workspace already | Nothing is saved. The path of that file is inserted |
+
+GIF, SVG, BMP and ICO files are never converted or resized. A TIFF file is
+always converted, because few browsers show one.
+
+### In the Terminal
+
+There is no file type to read here, so `auto` produces the bare path rather
+than Markdown or HTML. Pin `clipshot.insert.format` if you want a specific one
+in the terminal too. A path containing a space arrives quoted.
+
+A shell needs the path as text, and ClipShot types it. Command-line AI tools
+that attach images look for the full path of one in what is *pasted*, and leave
+a path that is typed as text. So while VS Code recognizes such a tool in the
+terminal, ClipShot pastes the full path instead. `clipshot.terminal.delivery`
+changes that:
+
+| Value | What the terminal gets |
+| --- | --- |
+| `auto` | The full path as a paste while an AI tool is running, and the relative path as typing otherwise |
+| `type` | Always the relative path, as typing |
+| `paste` | Always the full path, as a paste. For an AI tool that VS Code does not recognize; a program that does not expect a paste can show the marks around it as text |
 
 The path goes to the terminal you pressed the shortcut in. If that terminal is
 no longer the active one by the time the image is saved — you switched to
@@ -143,6 +183,30 @@ another, or it closed — the path goes to the clipboard instead.
 Set `clipshot.terminal.target` to `clipboard` if you would rather ClipShot did
 not write into whatever is running in your terminal; the path goes to the
 clipboard there as well. The image is saved either way.
+
+### Using Another Shortcut
+
+VS Code opens the Markdown preview with `Ctrl+Shift+V`, and ClipShot leaves it
+that while there is no image on the clipboard. To keep the two apart, give
+ClipShot a shortcut of its own: run **Preferences: Open Keyboard Shortcuts
+(JSON)** and add
+
+```jsonc
+[
+  // On macOS: "cmd+shift+v"
+  { "key": "ctrl+shift+v", "command": "-clipshot.pasteImage" },
+  { "key": "shift+alt+v", "command": "clipshot.pasteImage", "when": "editorTextFocus" },
+  {
+    "key": "shift+alt+v",
+    "command": "clipshot.pasteImage",
+    "when": "terminalFocus",
+    "args": { "surface": "terminal" }
+  }
+]
+```
+
+`args` tells ClipShot that the terminal has the focus, which an extension cannot
+find out by itself. Without it, the path goes into the editor.
 
 ### File Name Pattern Tokens
 
@@ -207,8 +271,10 @@ becomes token cost.
 
 - **A workspace folder must be open.** There is nowhere to save the image otherwise, and the extension says so rather than picking a directory for you
 - **Trusted workspaces only.** ClipShot writes files, which is not something to do in a window you have told VS Code not to trust
-- **Resizing and format conversion need the bundled `sharp` binary.** If it fails to load on your platform, the paste still works — the image is saved as the clipboard gave it, at its original size and as PNG or JPEG, and the output channel says why
-- **The clipboard is read through a platform tool** (see [How It Works](#how-it-works)); an application that puts an image on the clipboard in an unusual format may not be recognised
+- **Resizing and format conversion need the bundled `sharp` binary.** If it fails to load on your platform, the paste still works — the image is saved as the clipboard gave it, at its original size and in its original format, and the output channel says why
+- **Outside an editor, the clipboard is read through a platform tool** (see [How It Works](#how-it-works)); an application that puts an image on the clipboard in an unusual format may not be recognized
+- **Image files can be pasted into an editor only.** In the terminal and elsewhere, the clipboard has to hold the picture itself
+- **`editor.pasteAs.enabled` has to be on for the quick way in an editor.** With this VS Code setting turned off, a platform tool reads the picture there as well, and image files are not pasted
 - **One paste at a time.** A second paste while one is in flight is declined rather than queued
 
 ---
@@ -217,12 +283,12 @@ becomes token cost.
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `clipshot.enabled` | `true` | Enable or disable the extension |
+| `clipshot.enabled` | `true` | Enable or disable the extension. While it is off, the shortcut is VS Code's own |
 | `clipshot.logLevel` | `info` | Floor for the *ClipShot* output channel. VS Code's own log level applies first — see [Troubleshooting](#troubleshooting) |
 | `clipshot.saveDirectory` | `.clipshot` | Where images go, relative to the workspace root — in a multi-root workspace, the root of the folder holding the file you paste into |
 | `clipshot.fileName.pattern` | `image_${yyyy}${MM}${dd}_${HH}${mm}${ss}_${seq3}` | File name pattern |
 | `clipshot.fileName.sequenceDigits` | `3` | Width of `${seq3}`, 1–6 |
-| `clipshot.output.format` | `png` | `png` / `jpeg` / `webp` |
+| `clipshot.output.format` | `png` | `png` / `jpeg` / `webp`. With `png`, an image *file* keeps its own format — see [Image Files](#image-files) |
 | `clipshot.output.jpegQuality` | `80` | JPEG quality, 1–100 |
 | `clipshot.output.webpQuality` | `80` | WebP quality, 1–100 |
 | `clipshot.resize.mode` | `off` | `off` / `fit` |
@@ -235,7 +301,8 @@ becomes token cost.
 | `clipshot.limits.maxFileSizeMB` | `10` | Largest image to save, 1–100 MB |
 | `clipshot.notifications.level` | `all` | `all` / `errors` / `none` |
 | `clipshot.terminal.registerShortcut` | `true` | Add `clipshot.pasteImage` to `terminal.integrated.commandsToSkipShell` so `Ctrl+Shift+V` reaches ClipShot in the integrated terminal — see [Troubleshooting](#troubleshooting) |
-| `clipshot.terminal.target` | `terminal` | Where the path goes with a terminal focused: `terminal` types it in, `clipboard` leaves it for `Ctrl+V` |
+| `clipshot.terminal.target` | `terminal` | Where the path goes with a terminal focused: `terminal` puts it in, `clipboard` leaves it for `Ctrl+V` |
+| `clipshot.terminal.delivery` | `auto` | `auto` / `type` / `paste` — see [In the Terminal](#in-the-terminal) |
 
 A value outside its documented range is clamped rather than rejected: a
 `jpegQuality` of `200` becomes `100`, not the default. The output channel says
@@ -245,9 +312,14 @@ what happened.
 
 ## How It Works
 
-VS Code's extension API has no way to read an image off the clipboard —
-`env.clipboard` is text only. So ClipShot asks the operating system, through the
-tool each platform provides:
+VS Code hands an image on the clipboard to an extension only in the middle of a
+paste. So in an editor, the shortcut asks VS Code to paste, and ClipShot turns
+what is on the clipboard into the text to insert. It is registered for that one
+paste only, so ordinary ones do not pass through it.
+
+The terminal and the other places take no such paste, and outside of one
+`env.clipboard` is text only. There ClipShot asks the operating system, through
+the tool each platform provides:
 
 | Platform | Tool |
 | --- | --- |
@@ -255,11 +327,12 @@ tool each platform provides:
 | macOS | `pngpaste` when installed, otherwise `osascript` and NSPasteboard |
 | Linux | `wl-paste` on Wayland, `xclip` on X11 — whichever is present |
 
-The image arrives as bytes, is written to a temporary file with a
-cryptographically random name, processed by [Sharp](https://sharp.pixelplumbing.com/)
-if resizing or a format change is called for, and moved into place under
-`clipshot.saveDirectory` without replacing any file already there. The
-temporary file is removed whether the paste succeeds or not.
+An image that is to be saved in the format it came in is written as it is,
+apart from its metadata. [Sharp](https://sharp.pixelplumbing.com/) processes it
+if resizing, a format change or a better compression is called for. It is
+written to a temporary file with a cryptographically random name first, and
+moved into place under `clipshot.saveDirectory` without replacing any file
+already there. The temporary file is removed whether the paste succeeds or not.
 
 Activation, settings, logging and shutdown are handled by
 [@kkdev92/vscode-ext-kit](https://github.com/kkdev92/vscode-ext-kit): the
@@ -280,6 +353,7 @@ tools, of code, of documents — so the design keeps it local.
 - **Nothing Variable On A Command Line**: The clipboard scripts are constants — Base64-encoded and passed as `-EncodedCommand` on Windows, single-quote escaped on macOS. The one value that changes per paste, the temporary file path, travels in an environment variable, so there is no string for it to be injected into. Where a tool does take a variable argument it is invoked with an argument array rather than a shell string
 - **Path Confinement**: The destination is resolved with `realpath` and checked to be inside the workspace, so neither a crafted file-name pattern nor a symlink can write outside it
 - **Random Temporary Names**: Temporary files use 16 bytes from `crypto.randomBytes`, and are removed on both the success and failure paths
+- **Metadata**: A screenshot, or any other picture that is not a file, is saved without metadata. A copied *file* is saved as it is, and a photo can say when and where it was taken; converting or resizing it leaves that out
 - **Size Limit**: An image larger than `clipshot.limits.maxFileSizeMB` is refused before it is written
 - **Trusted Workspaces Only**: The extension declares that it needs a trusted workspace, because it writes files into one
 
@@ -298,8 +372,11 @@ For the full policy and for vulnerability reporting, see the [security section o
 
 ## Platform Requirements
 
-- **VS Code 1.138 or later**
+- **VS Code 1.147 or later**
 - Windows, macOS or Linux, on x64 or ARM64
+
+In an editor, VS Code hands over the image, and nothing else is needed. In the
+terminal and elsewhere, ClipShot uses a tool of the platform:
 
 | Platform | Needs |
 | --- | --- |
@@ -315,10 +392,10 @@ instead of all six. VS Code picks the right one for you.
 CI runs the test suite on Windows, macOS and Linux, and builds and verifies all
 six.
 
-> **Upgrading?** The minimum VS Code version is now 1.138 — it was 1.137 from
-> 0.7.0, 1.136 from 0.5.0, 1.134 from 0.4.0, 1.125 from 0.3.0, and 1.96 before
-> that. Older installations keep the version they have and stop receiving
-> updates.
+> **Upgrading?** The minimum VS Code version is now 1.147 — it was 1.138 from
+> 0.9.0, 1.137 from 0.7.0, 1.136 from 0.5.0, 1.134 from 0.4.0, 1.125 from 0.3.0,
+> and 1.96 before that. Older installations keep the version they have and stop
+> receiving updates.
 
 ---
 
@@ -328,24 +405,26 @@ six.
 
 - **"No workspace folder open"**: ClipShot saves into the workspace, so it needs one. Open a folder and try again
 - **Path not inserted, but the image was saved**: Nothing had focus that ClipShot could write to. The path was copied to the clipboard instead — press `Ctrl+V`
-- **The path went into an editor instead of the terminal**: The routing depends on the `terminalFocus` keybinding ClipShot contributes. If you have rebound `Ctrl+Shift+V` in your own `keybindings.json`, bind it to `clipshot.pasteImage` with `"when": "terminalFocus"` and `"args": { "surface": "terminal" }` for the terminal case, and leave a second entry without a `when` for editors
+- **The path went into an editor instead of the terminal**: The shortcut in your own `keybindings.json` does not say that it was pressed in the terminal. Give it an entry for the terminal as well — see [Using Another Shortcut](#using-another-shortcut)
+- **The Markdown preview opened instead of a paste**: The clipboard holds no image, and that is what the shortcut does in VS Code then. Paste text with `Ctrl+V`
+- **An AI tool in the terminal shows the path as text**: VS Code did not recognize it. Set `clipshot.terminal.delivery` to `paste`
 - **Images are not being resized or converted**: For resizing, check `clipshot.resize.mode` is `fit`. Then check the output channel — if the bundled `sharp` binary failed to load, resizing and format conversion are skipped and the reason is logged
 - **`Ctrl+Shift+V` does nothing while the integrated terminal has focus**: A key press in the terminal belongs to the program running there unless the command is on `terminal.integrated.commandsToSkipShell`. ClipShot adds `clipshot.pasteImage` to that list the first time it activates. If the entry is not there — `clipshot.terminal.registerShortcut` is off, or the write did not go through — run **ClipShot: Enable Shortcut in Integrated Terminal** from the Command Palette, which reports what it found. An entry reading `-clipshot.pasteImage` is read as a deliberate opt-out and left alone
 - **Need more detail in the logs**: Open **View → Output → ClipShot**, then set the level in the panel's own dropdown or via `Developer: Set Log Level`. `clipshot.logLevel` is a *floor* on top of that: it can make the log quieter, but it cannot turn on output that VS Code's level is already filtering out
 
 ### Windows
 
-- **PowerShell execution policy error**: The clipboard read runs a PowerShell command. Adjust your execution policy, or run VS Code from a shell where it is permitted
-- **No image detected**: Make sure the clipboard actually holds image data — copying a *file* in Explorer is not the same as copying an image
+- **PowerShell execution policy error**: Outside an editor, the clipboard read runs a PowerShell command. Adjust your execution policy, or run VS Code from a shell where it is permitted
+- **No image detected in the terminal**: Make sure the clipboard holds a picture — copying a *file* in Explorer is not the same, and works in an editor only
 
 ### macOS
 
 - **Permission denied**: Grant VS Code access under System Settings → Privacy & Security → Accessibility
-- **Pasting feels slow**: `osascript` is the fallback and pays a startup cost per paste. `brew install pngpaste` removes it
+- **Pasting into the terminal feels slow**: `osascript` is the fallback and pays a startup cost per paste. `brew install pngpaste` removes it
 
 ### Linux
 
-- **No clipboard tool found**: Install the one for your session
+- **No clipboard tool found**: Pasting outside an editor needs the one for your session
 
   ```bash
   # Wayland

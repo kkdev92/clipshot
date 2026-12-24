@@ -18,35 +18,11 @@ import {
   encodePowerShellCommand,
   sanitizeFileName,
   truncateUtf8,
-  containsDangerousChars,
-  sanitizeDirectoryPath,
   escapeShellArg,
-  sanitizeErrorMessage,
-  plainText,
   getPlatform,
 } from '../../src/security/sanitizer';
 
 describe('sanitizer', () => {
-  /**
-   * Tests for getPlatform utility function
-   *
-   * This function normalizes platform detection to one of three supported
-   * values: 'win32', 'darwin', or 'linux'. Unknown platforms default to 'linux'.
-   */
-  describe('plainText', () => {
-    it('keeps the brackets of a link apart, and nothing else', () => {
-      expect(plainText('see [one](command:a) and [two](https://example.com)')).toBe(
-        'see [one]\u200B(command:a) and [two]\u200B(https://example.com)'
-      );
-    });
-
-    it.each(['Image saved: ./.clipshot/image_001.png (0.02MB, 1x1)', '[a] (b)', 'a[0], f(x)', ''])(
-      'leaves %j as it is',
-      (text) => {
-        expect(plainText(text)).toBe(text);
-      }
-    );
-  });
 
   describe('getPlatform', () => {
     it('should return a valid platform identifier', () => {
@@ -301,73 +277,6 @@ describe('sanitizer', () => {
   });
 
   /**
-   * Tests for dangerous character detection
-   *
-   * These characters can be used for shell injection attacks if passed
-   * unsanitized to shell commands.
-   */
-  describe('containsDangerousChars', () => {
-    it('should detect shell metacharacters and injection vectors', () => {
-      // Backticks - command substitution in bash
-      expect(containsDangerousChars('`command`')).toBe(true);
-
-      // Quotes - can break out of quoted strings
-      expect(containsDangerousChars("'quoted'")).toBe(true);
-      expect(containsDangerousChars('"double"')).toBe(true);
-
-      // Dollar sign - variable expansion and subshells
-      expect(containsDangerousChars('$variable')).toBe(true);
-
-      // Semicolon - command separator
-      expect(containsDangerousChars('cmd;cmd')).toBe(true);
-
-      // Pipe - command chaining
-      expect(containsDangerousChars('cmd|pipe')).toBe(true);
-
-      // Ampersand - background execution and command chaining
-      expect(containsDangerousChars('cmd&bg')).toBe(true);
-    });
-
-    it('should allow safe characters commonly used in file names', () => {
-      expect(containsDangerousChars('safe_file-name.png')).toBe(false);
-      expect(containsDangerousChars('image_2024_01_01')).toBe(false);
-      expect(containsDangerousChars('path/to/file')).toBe(false);
-      // Note: parentheses () are considered dangerous as they can be used
-      // for subshell execution in bash, so 'file (1).txt' would return true
-    });
-  });
-
-  /**
-   * Tests for directory path sanitization
-   *
-   * Directory paths are normalized for consistent handling:
-   * - Backslashes converted to forward slashes (cross-platform compatibility)
-   * - Consecutive separators collapsed
-   * - Control characters removed
-   */
-  describe('sanitizeDirectoryPath', () => {
-    it('should normalize backslashes to forward slashes', () => {
-      expect(sanitizeDirectoryPath('path\\to\\dir')).toBe('path/to/dir');
-      expect(sanitizeDirectoryPath('C:\\Users\\name')).toBe('C:/Users/name');
-    });
-
-    it('should collapse consecutive path separators', () => {
-      expect(sanitizeDirectoryPath('path//to///dir')).toBe('path/to/dir');
-      expect(sanitizeDirectoryPath('path\\\\to\\\\\\dir')).toBe('path/to/dir');
-    });
-
-    it('should remove leading and trailing separators', () => {
-      expect(sanitizeDirectoryPath('/path/to/dir/')).toBe('path/to/dir');
-      expect(sanitizeDirectoryPath('///path///')).toBe('path');
-    });
-
-    it('should remove control characters from paths', () => {
-      expect(sanitizeDirectoryPath('path\x00/to/dir')).toBe('path/to/dir');
-      expect(sanitizeDirectoryPath('path\x1f/to\x7f/dir')).toBe('path/to/dir');
-    });
-  });
-
-  /**
    * Tests for shell argument escaping
    *
    * Arguments passed to shell commands must be properly escaped to prevent
@@ -410,68 +319,6 @@ describe('sanitizer', () => {
         // Unix: end single quote, add escaped single quote, restart single quote
         // 'file with '\''quotes'\'''
         expect(result).toBe("'file with '\\''quotes'\\'''");
-      }
-    });
-  });
-
-  /**
-   * Tests for error message sanitization
-   *
-   * Error messages may contain sensitive information that should not be
-   * exposed in logs or user-facing messages:
-   * - User directory paths (privacy)
-   * - Tokens and hashes (security)
-   * - Passwords and API keys (security)
-   */
-  describe('sanitizeErrorMessage', () => {
-    it('should redact Windows user directory paths', () => {
-      const message = 'Error at C:\\Users\\john\\Documents\\file.txt';
-      const result = sanitizeErrorMessage(message);
-
-      expect(result).toContain('[USER_DIR]');
-      expect(result).not.toContain('john');
-    });
-
-    it('should redact Unix user directory paths', () => {
-      const homeDir = 'Error at /home/john/Documents/file.txt';
-      expect(sanitizeErrorMessage(homeDir)).toContain('[USER_DIR]');
-
-      const macDir = 'Error at /Users/john/Documents/file.txt';
-      expect(sanitizeErrorMessage(macDir)).toContain('[USER_DIR]');
-    });
-
-    it('should redact long hexadecimal strings (potential tokens/hashes)', () => {
-      const message = 'Token: abcdef0123456789abcdef0123456789 was invalid';
-      const result = sanitizeErrorMessage(message);
-
-      expect(result).toContain('[REDACTED]');
-      expect(result).not.toContain('abcdef0123456789');
-    });
-
-    it('should redact password-like key-value pairs', () => {
-      const patterns = [
-        'password=secret123',
-        'secret: mysecretvalue',
-        'api_key=sk_live_abc123',
-        'token: bearer_xyz789',
-      ];
-
-      for (const pattern of patterns) {
-        const result = sanitizeErrorMessage(`Connection failed: ${pattern}`);
-        expect(result).toContain('[REDACTED]');
-      }
-    });
-
-    it('should preserve safe messages without modification', () => {
-      const safeMessages = [
-        'Operation completed successfully',
-        'File not found',
-        'Invalid format: expected PNG or JPEG',
-        'Clipboard is empty',
-      ];
-
-      for (const message of safeMessages) {
-        expect(sanitizeErrorMessage(message)).toBe(message);
       }
     });
   });

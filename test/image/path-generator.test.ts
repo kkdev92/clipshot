@@ -48,6 +48,17 @@ describe('PathGenerator', () => {
       expect(result3).toBe('image_003.png');
     });
 
+    it('should replace every token, however often it is there', () => {
+      const date = new Date(2024, 0, 15, 14, 30, 45);
+
+      expect(generator.generateFileName('${yyyy}${MM}/${yyyy}-${MM}_${HH}${HH}', 'png', date)).toBe(
+        generator.generateFileName('202401/2024-01_1414', 'png', date)
+      );
+      expect(generator.generateFileName('${seq3}_of_${seq3}_${seq5}', 'png', date)).toBe(
+        '001_of_001_00001.png'
+      );
+    });
+
     it('should handle different sequence digit counts', () => {
       const date = new Date(2024, 0, 15, 14, 30, 45);
 

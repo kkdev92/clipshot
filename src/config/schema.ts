@@ -72,13 +72,12 @@ export const Settings = defineSettings({
       values: ['terminal', 'clipboard'],
       default: DEFAULTS.TERMINAL_TARGET,
     }),
+    'terminal.delivery': setting.enum({
+      values: ['auto', 'type', 'paste'],
+      default: DEFAULTS.TERMINAL_DELIVERY,
+    }),
   },
 });
-
-/** The accessor `Settings.token` resolves to. */
-export type SettingsAccessor = {
-  read(): { readonly values: Readonly<Record<string, unknown>> };
-};
 
 /**
  * Reads every setting into the one nested object the rest of the extension
@@ -118,6 +117,7 @@ export function loadConfiguration(settings: {
     'notifications.level': ExtensionConfig['notifications']['level'];
     'terminal.registerShortcut': boolean;
     'terminal.target': ExtensionConfig['terminal']['target'];
+    'terminal.delivery': ExtensionConfig['terminal']['delivery'];
   };
 
   const raw: ExtensionConfig = {
@@ -153,6 +153,7 @@ export function loadConfiguration(settings: {
     terminal: {
       registerShortcut: v['terminal.registerShortcut'],
       target: v['terminal.target'],
+      delivery: v['terminal.delivery'],
     },
   };
 

@@ -249,7 +249,6 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
         hasImage: false,
         hasText,
         imageBuffer: null,
-        format: null,
       };
     }
 
@@ -258,20 +257,17 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const fs = require('fs') as typeof import('fs');
       const buffer = fs.readFileSync(this.currentTempFile);
-      const format = this.detectImageFormat(buffer);
 
       return {
         hasImage: true,
         hasText,
         imageBuffer: buffer,
-        format,
       };
     } catch {
       return {
         hasImage: false,
         hasText,
         imageBuffer: null,
-        format: null,
       };
     }
   }
@@ -332,48 +328,6 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
       this.currentTempFile = null;
     }
   }
-}
-
-/**
- * Check if running on ARM64 Windows
- *
- * @returns True if running on ARM64 Windows architecture
- * @internal Exported for potential future use and testing
- */
-export function isARM64Windows(): boolean {
-  const arch = process.arch;
-  const platform = process.platform;
-  return platform === 'win32' && arch === 'arm64';
-}
-
-/**
- * Parsed result from PowerShell clipboard script
- */
-export interface ParsedResultOutput {
-  hasImage: boolean;
-  hasText: boolean;
-  tempPath: string;
-}
-
-/**
- * Parse the output from the PowerShell clipboard script.
- * Exported for testing purposes.
- *
- * @param stdout - The stdout from PowerShell execution
- * @returns Parsed result object
- */
-export function parseResultOutput(stdout: string): ParsedResultOutput {
-  const resultLine = stdout.split('\n').find((line) => line.startsWith('::RESULT::'));
-  if (resultLine === undefined || resultLine === '') {
-    return { hasImage: false, hasText: false, tempPath: '' };
-  }
-
-  const parts = resultLine.replace('::RESULT::', '').trim().split(',');
-  return {
-    hasImage: parts[0]?.toLowerCase() === 'true',
-    hasText: parts[1]?.toLowerCase() === 'true',
-    tempPath: parts[2] ?? '',
-  };
 }
 
 /**

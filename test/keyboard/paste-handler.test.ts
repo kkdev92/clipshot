@@ -1,6 +1,11 @@
 /**
  * PasteHandler unit tests
  * Tests the paste workflow orchestration with VS Code API mocks
+ *
+ * VS Code asks nobody for an edit here, so every paste goes through the
+ * clipboard tool: the way it is in a terminal, in a panel, and in an editor
+ * that takes no paste. What VS Code hands over itself is in
+ * test/integration/editor-paste.test.ts.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -59,14 +64,18 @@ function createMockConfig(overrides: Partial<ExtensionConfig> = {}): ExtensionCo
     terminal: {
       registerShortcut: true,
       target: 'terminal',
+      delivery: 'auto',
     },
     ...overrides,
   };
 }
 
 /** A terminal for `window.activeTerminal`, recording what was sent to it. */
-function createMockTerminal(): { sendText: ReturnType<typeof vi.fn> } {
-  return { sendText: vi.fn() };
+function createMockTerminal(shell?: string): {
+  sendText: ReturnType<typeof vi.fn>;
+  state: { isInteractedWith: boolean; shell: string | undefined };
+} {
+  return { sendText: vi.fn(), state: { isInteractedWith: false, shell } };
 }
 
 /** The arrangement every "the image was saved" test needs. */
@@ -87,23 +96,42 @@ function arrangeSavedImage(
 function createMockDocument(
   languageId: string,
   fsPath: string = '/workspace/notes.md'
-): { languageId: string; uri: { scheme: string; fsPath: string }; isUntitled: boolean } {
-  return { languageId, uri: { scheme: 'file', fsPath }, isUntitled: false };
+): {
+  languageId: string;
+  uri: { scheme: string; fsPath: string };
+  isUntitled: boolean;
+  version: number;
+} {
+  return { languageId, uri: { scheme: 'file', fsPath }, isUntitled: false, version: 1 };
+}
+
+interface EditBuilder {
+  insert: (at: unknown, text: string) => void;
+  replace: (at: unknown, text: string) => void;
 }
 
 /** An editor that records whether anything tried to write into it. */
 function createMockEditor(
   languageId: string,
-  fsPath?: string
+  fsPath?: string,
+  selections: unknown[] = [{ isEmpty: true, active: { line: 0, character: 0 } }]
 ): {
   document: ReturnType<typeof createMockDocument>;
   selections: unknown[];
   edit: ReturnType<typeof vi.fn>;
+  builder: { [Name in keyof EditBuilder]: ReturnType<typeof vi.fn> };
 } {
+  const document = createMockDocument(languageId, fsPath);
+  const builder = { insert: vi.fn(), replace: vi.fn() };
   return {
-    document: createMockDocument(languageId, fsPath),
-    selections: [{ isEmpty: true, active: { line: 0, character: 0 } }],
-    edit: vi.fn().mockResolvedValue(true),
+    document,
+    selections,
+    builder,
+    edit: vi.fn((build: (builder: EditBuilder) => void) => {
+      build(builder);
+      document.version += 1;
+      return Promise.resolve(true);
+    }),
   };
 }
 
@@ -125,7 +153,6 @@ function createMockClipboardData(hasImage: boolean = true): ClipboardData {
     hasImage,
     hasText: false,
     imageBuffer: hasImage ? Buffer.from([0x89, 0x50, 0x4e, 0x47]) : null,
-    format: hasImage ? 'png' : null,
   };
 }
 
@@ -139,7 +166,7 @@ describe('PasteHandler', () => {
   };
   let mockImageProcessor: {
     processAndSave: ReturnType<typeof vi.fn>;
-    isSharpAvailable: ReturnType<typeof vi.fn>;
+    prepare: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -159,7 +186,7 @@ describe('PasteHandler', () => {
     // Setup image processor mock
     mockImageProcessor = {
       processAndSave: vi.fn(),
-      isSharpAvailable: vi.fn().mockResolvedValue(true),
+      prepare: vi.fn(),
     };
     vi.mocked(ImageProcessor).mockImplementation(function () { return mockImageProcessor; } as never);
 
@@ -169,6 +196,7 @@ describe('PasteHandler', () => {
     (vscode.window as { activeTerminal?: unknown }).activeTerminal = undefined;
     (vscode.workspace as { workspaceFolders?: unknown[] }).workspaceFolders = undefined;
     vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined);
+    vi.mocked(vscode.env.clipboard.readText).mockResolvedValue('');
     vi.mocked(vscode.env.clipboard.writeText).mockResolvedValue(undefined);
   });
 
@@ -214,27 +242,29 @@ describe('PasteHandler', () => {
       await firstPaste;
     });
 
-    it('should return error when no workspace is open', async () => {
-      const config = createMockConfig();
-      (vscode.workspace as { workspaceFolders?: unknown[] }).workspaceFolders = undefined;
+    it.each([
+      ['no workspace is open', undefined],
+      ['the workspace has no folder', []],
+    ])('should ask for a folder when there is an image and %s', async (_case, workspaceFolders) => {
+      (vscode.workspace as { workspaceFolders?: unknown }).workspaceFolders = workspaceFolders;
+      mockClipboardManager.getImageData.mockResolvedValue(createMockClipboardData(true));
 
-      const result = await handler.handlePaste(config, mockLogger);
+      const result = await handler.handlePaste(createMockConfig(), mockLogger);
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('folder');
-      // Nothing is set up to read the clipboard, so nothing is cleaned up
-      expect(getClipboardManager).not.toHaveBeenCalled();
-      expect(mockClipboardManager.cleanup).not.toHaveBeenCalled();
+      expect(mockClipboardManager.cleanup).toHaveBeenCalledTimes(1);
     });
 
-    it('should return error when workspace folders array is empty', async () => {
-      const config = createMockConfig();
-      (vscode.workspace as { workspaceFolders?: unknown[] }).workspaceFolders = [];
+    it('should paste as usual without a folder when there is no image', async () => {
+      mockClipboardManager.getImageData.mockResolvedValue(createMockClipboardData(false));
 
-      const result = await handler.handlePaste(config, mockLogger);
+      const result = await handler.handlePaste(createMockConfig(), mockLogger);
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('folder');
+      expect(result).toEqual({ success: true });
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+        'editor.action.clipboardPasteAction'
+      );
     });
 
     it('should fallback to standard paste when no image in clipboard', async () => {
@@ -275,7 +305,7 @@ describe('PasteHandler', () => {
       const result = await handler.handlePaste(config, mockLogger);
 
       expect(result.success).toBe(true);
-      expect(result.processedImage).toEqual(processedImage);
+      expect(result.saved).toEqual([processedImage]);
       expect(mockImageProcessor.processAndSave).toHaveBeenCalled();
       expect(mockLogger.info).toHaveBeenCalledWith('Image saved', expect.any(Object));
     });
@@ -343,27 +373,16 @@ describe('PasteHandler', () => {
       mockClipboardManager.cleanup.mockResolvedValue(undefined);
       mockImageProcessor.processAndSave.mockResolvedValue(processedImage);
 
-      // Setup active editor mock
-      const mockEditBuilder = {
-        insert: vi.fn(),
-        replace: vi.fn(),
-      };
-      const mockEditor = {
-        document: createMockDocument('markdown'),
-        selections: [{ isEmpty: true, active: { line: 0, character: 0 } }],
-        edit: vi.fn((callback: (builder: typeof mockEditBuilder) => void) => {
-          callback(mockEditBuilder);
-          return Promise.resolve(true);
-        }),
-      };
+      const mockEditor = createMockEditor('markdown');
       (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = mockEditor;
 
       const result = await handler.handlePaste(config, mockLogger);
 
       expect(result.success).toBe(true);
+      expect(result.destination).toBe('editor');
       expect(result.insertedText).toContain('image_001.png');
       expect(mockEditor.edit).toHaveBeenCalled();
-      expect(mockEditBuilder.insert).toHaveBeenCalled();
+      expect(mockEditor.builder.insert).toHaveBeenCalled();
     });
 
     it('should replace selection when not empty', async () => {
@@ -377,25 +396,15 @@ describe('PasteHandler', () => {
       mockClipboardManager.cleanup.mockResolvedValue(undefined);
       mockImageProcessor.processAndSave.mockResolvedValue(processedImage);
 
-      // Setup active editor with non-empty selection
-      const mockEditBuilder = {
-        insert: vi.fn(),
-        replace: vi.fn(),
-      };
-      const mockEditor = {
-        document: createMockDocument('typescript'),
-        selections: [{ isEmpty: false, start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }],
-        edit: vi.fn((callback: (builder: typeof mockEditBuilder) => void) => {
-          callback(mockEditBuilder);
-          return Promise.resolve(true);
-        }),
-      };
+      const mockEditor = createMockEditor('typescript', undefined, [
+        { isEmpty: false, start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+      ]);
       (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = mockEditor;
 
       const result = await handler.handlePaste(config, mockLogger);
 
       expect(result.success).toBe(true);
-      expect(mockEditBuilder.replace).toHaveBeenCalled();
+      expect(mockEditor.builder.replace).toHaveBeenCalled();
     });
 
     it('should copy to clipboard when editor insert fails', async () => {
@@ -409,20 +418,30 @@ describe('PasteHandler', () => {
       mockClipboardManager.cleanup.mockResolvedValue(undefined);
       mockImageProcessor.processAndSave.mockResolvedValue(processedImage);
 
-      // Setup active editor that fails to edit
-      const mockEditor = {
-        document: createMockDocument('markdown'),
-        selections: [{ isEmpty: true, active: { line: 0, character: 0 } }],
-        edit: vi.fn().mockRejectedValue(new Error('Edit failed')),
-      };
+      const mockEditor = createMockEditor('markdown');
+      mockEditor.edit.mockRejectedValue(new Error('Edit failed'));
       (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = mockEditor;
-      vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined);
 
       const result = await handler.handlePaste(config, mockLogger);
 
       expect(result.success).toBe(true);
       expect(result.destination).toBe('clipboard');
       expect(vscode.env.clipboard.writeText).toHaveBeenCalled();
+    });
+
+    // `TextEditor.edit` resolves to true for a read-only editor too, where
+    // nothing is inserted. The path was reported as inserted, and was nowhere.
+    it('should copy to clipboard when the editor takes the text and stays as it was', async () => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      const mockEditor = createMockEditor('markdown');
+      mockEditor.edit.mockResolvedValue(true);
+      (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = mockEditor;
+
+      const result = await handler.handlePaste(createMockConfig(), mockLogger);
+
+      expect(result.success).toBe(true);
+      expect(result.destination).toBe('clipboard');
+      expect(vscode.env.clipboard.writeText).toHaveBeenCalledWith(result.insertedText);
     });
 
     it('should cleanup on image processing error', async () => {
@@ -461,6 +480,73 @@ describe('PasteHandler', () => {
       expect(result.success).toBe(true);
       expect(result.destination).toBe('clipboard');
       expect(vscode.env.clipboard.writeText).toHaveBeenCalledWith('./.clipshot/image_001.png');
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith(
+        'editor.action.clipboardPasteAction'
+      );
+    });
+
+    it('shows that the clipboard is being read, for as long as the paste takes', async () => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      const shown: string[] = [];
+
+      await handler.handlePaste(createMockConfig(), mockLogger, 'editor', {
+        withProgress: async (message, work) => {
+          shown.push(message);
+          const result = await work();
+          expect(mockImageProcessor.processAndSave).toHaveBeenCalled();
+          return result;
+        },
+      });
+
+      expect(shown).toEqual(['Reading clipboard...']);
+    });
+  });
+
+  // Asking for an image starts a program, which takes most of a second. Text is
+  // known at once.
+  describe('text on the clipboard', () => {
+    beforeEach(() => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      vi.mocked(vscode.env.clipboard.readText).mockResolvedValue('a line of text');
+    });
+
+    it.each([
+      ['editor', 'editor.action.clipboardPasteAction'],
+      ['other', 'editor.action.clipboardPasteAction'],
+      ['terminal', 'workbench.action.terminal.paste'],
+    ] as const)('is pasted by VS Code on the %s surface, and no tool starts', async (surface, command) => {
+      (vscode.window as { activeTerminal?: unknown }).activeTerminal = createMockTerminal();
+
+      const result = await handler.handlePaste(createMockConfig(), mockLogger, surface);
+
+      expect(result).toEqual({ success: true });
+      expect(vi.mocked(vscode.commands.executeCommand).mock.calls.at(-1)).toEqual([command]);
+      expect(getClipboardManager).not.toHaveBeenCalled();
+    });
+
+    it('does not keep an image from being looked for when it cannot be read', async () => {
+      vi.mocked(vscode.env.clipboard.readText).mockRejectedValue(new Error('clipboard is locked'));
+
+      const result = await handler.handlePaste(createMockConfig(), mockLogger, 'other');
+
+      expect(result.saved).toHaveLength(1);
+    });
+  });
+
+  // A commit message, a search box, a chat: there is something to paste into,
+  // and the editor in the background is not it.
+  describe('handlePaste in anything that is neither an editor nor a terminal', () => {
+    it('leaves the path on the clipboard, and the background editor alone', async () => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      const backgroundEditor = createMockEditor('markdown');
+      (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = backgroundEditor;
+
+      const result = await handler.handlePaste(createMockConfig(), mockLogger, 'other');
+
+      expect(result.destination).toBe('clipboard');
+      expect(result.insertedText).toBe('./.clipshot/image_001.png');
+      expect(vscode.env.clipboard.writeText).toHaveBeenCalledWith('./.clipshot/image_001.png');
+      expect(backgroundEditor.edit).not.toHaveBeenCalled();
       expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
     });
   });
@@ -550,6 +636,21 @@ describe('PasteHandler', () => {
       const document = { ...createMockDocument('markdown', 'Untitled-1'), isUntitled: true };
 
       expect(await pasteInto(document)).toBe('![image_001.png](./.clipshot/image_001.png)');
+    });
+
+    // Each cell is a document with an address of its own, and the link in it is
+    // resolved against the notebook.
+    it('points up from a cell of a notebook in a subfolder', async () => {
+      const cell = createMockDocument('markdown', '/workspace/docs/plot.ipynb');
+      cell.uri.scheme = 'vscode-notebook-cell';
+      (vscode.workspace as unknown as { notebookDocuments: unknown[] }).notebookDocuments = [
+        {
+          uri: { scheme: 'file', fsPath: '/workspace/docs/plot.ipynb' },
+          getCells: () => [{ document: cell }],
+        },
+      ];
+
+      expect(await pasteInto(cell)).toBe('![image_001.png](../.clipshot/image_001.png)');
     });
 
     it('percent-encodes what a link cannot carry, and leaves other characters as they are', async () => {
@@ -652,8 +753,78 @@ describe('PasteHandler', () => {
       expect(result.insertedText).toBe('![image_001.png](./.clipshot/image_001.png)');
     });
 
+    it('uses the paste of the terminal when there is no image', async () => {
+      arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+      mockClipboardManager.getImageData.mockResolvedValue(createMockClipboardData(false));
+
+      const result = await handler.handlePaste(createMockConfig(), mockLogger, 'terminal');
+
+      expect(result).toEqual({ success: true });
+      expect(vi.mocked(vscode.commands.executeCommand).mock.calls).toEqual([
+        ['workbench.action.terminal.paste'],
+      ]);
+    });
+
+    describe('with clipshot.terminal.delivery', () => {
+      const FRAMED = '\x1b[200~/workspace/.clipshot/image_001.png\x1b[201~';
+      const TYPED = './.clipshot/image_001.png';
+
+      async function pasteWith(
+        delivery: ExtensionConfig['terminal']['delivery'],
+        shell: string | undefined,
+        overrides: Partial<ExtensionConfig> = {}
+      ): Promise<{ result: PasteResult; sent: unknown[][] }> {
+        arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
+        const terminal = createMockTerminal(shell);
+        (vscode.window as { activeTerminal?: unknown }).activeTerminal = terminal;
+        const config = createMockConfig({
+          terminal: { registerShortcut: true, target: 'terminal', delivery },
+          ...overrides,
+        });
+        const result = await handler.handlePaste(config, mockLogger, 'terminal');
+        return { result, sent: terminal.sendText.mock.calls };
+      }
+
+      it.each(['claude', 'codex', 'commandcode', 'copilot', 'gemini'])(
+        'pastes the full path into %s, which takes it for an image',
+        async (shell) => {
+          const { result, sent } = await pasteWith('auto', shell);
+
+          expect(sent).toEqual([[FRAMED, false]]);
+          expect(result.destination).toBe('terminal-paste');
+          expect(result.insertedText).toBe('/workspace/.clipshot/image_001.png');
+        }
+      );
+
+      it.each(['pwsh', 'bash', 'python', undefined])(
+        'types the path into a terminal that runs %s',
+        async (shell) => {
+          const { result, sent } = await pasteWith('auto', shell);
+
+          expect(sent).toEqual([[TYPED, false]]);
+          expect(result.destination).toBe('terminal');
+        }
+      );
+
+      it('types into an AI tool when set to type, and pastes into a shell when set to paste', async () => {
+        expect((await pasteWith('type', 'claude')).sent).toEqual([[TYPED, false]]);
+        expect((await pasteWith('paste', 'bash')).sent).toEqual([[FRAMED, false]]);
+      });
+
+      it('types Markdown and HTML, which no tool takes for an image', async () => {
+        const insert = { format: 'markdown' as const, altSource: 'filename' as const, altLiteral: '' };
+
+        const { result, sent } = await pasteWith('paste', 'claude', { insert });
+
+        expect(sent).toEqual([['![image_001.png](./.clipshot/image_001.png)', false]]);
+        expect(result.destination).toBe('terminal');
+      });
+    });
+
     it('copies to the clipboard when terminal.target is clipboard', async () => {
-      const config = createMockConfig({ terminal: { registerShortcut: true, target: 'clipboard' } });
+      const config = createMockConfig({
+        terminal: { registerShortcut: true, target: 'clipboard', delivery: 'auto' },
+      });
       const processedImage = createMockProcessedImage();
       arrangeSavedImage(mockClipboardManager, mockImageProcessor, processedImage);
 
@@ -861,168 +1032,6 @@ describe('PasteHandler', () => {
       const handler1 = getPasteHandler();
       const handler2 = getPasteHandler();
       expect(handler1).toBe(handler2);
-    });
-  });
-});
-
-describe('Insert Format Auto Detection', () => {
-  // Helper to simulate resolveAutoFormat logic
-  function resolveAutoFormat(languageId?: string): 'path' | 'markdown' | 'html' {
-    switch (languageId) {
-      case 'markdown':
-        return 'markdown';
-      case 'html':
-        return 'html';
-      default:
-        return 'path';
-    }
-  }
-
-  describe('resolveAutoFormat', () => {
-    it('returns markdown for markdown language', () => {
-      expect(resolveAutoFormat('markdown')).toBe('markdown');
-    });
-
-    it('returns html for html language', () => {
-      expect(resolveAutoFormat('html')).toBe('html');
-    });
-
-    it('returns path for typescript language', () => {
-      expect(resolveAutoFormat('typescript')).toBe('path');
-    });
-
-    it('returns path for javascript language', () => {
-      expect(resolveAutoFormat('javascript')).toBe('path');
-    });
-
-    it('returns path for python language', () => {
-      expect(resolveAutoFormat('python')).toBe('path');
-    });
-
-    it('returns path for undefined language', () => {
-      expect(resolveAutoFormat(undefined)).toBe('path');
-    });
-
-    it('returns path for empty string', () => {
-      expect(resolveAutoFormat('')).toBe('path');
-    });
-  });
-
-  describe('formatInsertText logic', () => {
-    const mockProcessedImage = {
-      relativePath: '.clipshot/image_001.png',
-      fileName: 'image_001.png',
-    };
-
-    // Helper to simulate formatInsertText logic
-    function formatInsertText(
-      relativePath: string,
-      fileName: string,
-      format: 'auto' | 'path' | 'markdown' | 'html',
-      altSource: 'filename' | 'literal',
-      altLiteral: string,
-      languageId?: string
-    ): string {
-      const path = relativePath;
-      const alt = altSource === 'filename' ? fileName : altLiteral;
-
-      const resolvedFormat = format === 'auto'
-        ? resolveAutoFormat(languageId)
-        : format;
-
-      switch (resolvedFormat) {
-        case 'markdown':
-          return `![${alt}](${path})`;
-        case 'html':
-          return `<img src="${path}" alt="${alt}" />`;
-        case 'path':
-        default:
-          return path;
-      }
-    }
-
-    it('returns path only when format is path', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'path',
-        'filename',
-        'image',
-        'markdown'
-      );
-      expect(result).toBe('.clipshot/image_001.png');
-    });
-
-    it('returns markdown format when format is markdown', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'markdown',
-        'filename',
-        'image',
-        'typescript'
-      );
-      expect(result).toBe('![image_001.png](.clipshot/image_001.png)');
-    });
-
-    it('returns html format when format is html', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'html',
-        'filename',
-        'image',
-        'typescript'
-      );
-      expect(result).toBe('<img src=".clipshot/image_001.png" alt="image_001.png" />');
-    });
-
-    it('auto-detects markdown format for markdown files', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'auto',
-        'filename',
-        'image',
-        'markdown'
-      );
-      expect(result).toBe('![image_001.png](.clipshot/image_001.png)');
-    });
-
-    it('auto-detects html format for html files', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'auto',
-        'filename',
-        'image',
-        'html'
-      );
-      expect(result).toBe('<img src=".clipshot/image_001.png" alt="image_001.png" />');
-    });
-
-    it('auto-detects path format for typescript files', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'auto',
-        'filename',
-        'image',
-        'typescript'
-      );
-      expect(result).toBe('.clipshot/image_001.png');
-    });
-
-    it('uses literal alt text when altSource is literal', () => {
-      const result = formatInsertText(
-        mockProcessedImage.relativePath,
-        mockProcessedImage.fileName,
-        'markdown',
-        'literal',
-        'my custom alt',
-        'markdown'
-      );
-      expect(result).toBe('![my custom alt](.clipshot/image_001.png)');
     });
   });
 });

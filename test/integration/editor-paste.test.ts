@@ -1,0 +1,720 @@
+/**
+ * Integration tests for a paste into an editor
+ *
+ * VS Code hands the clipboard over in the middle of its own paste. That side is
+ * played by test/helpers/editor-paste.ts; the files and Sharp are real.
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import * as os from 'os';
+import sharp from 'sharp';
+import * as vscode from 'vscode';
+import { createMockLogger } from '@kkdev92/vscode-ext-kit/testing';
+import type { ExtensionConfig, PasteResult } from '../../src/core/types';
+import { clearSequenceCache } from '../../src/image/path-generator';
+import { PasteHandler, type PasteOptions } from '../../src/keyboard/paste-handler';
+import { getClipboardManager } from '../../src/clipboard/clipboard-manager';
+import {
+  createDocument,
+  installEditorPaste,
+  OWN_IMAGE_PASTE,
+  type ClipboardContent,
+  type ClipboardFile,
+  type EditorPasteLog,
+} from '../helpers/editor-paste';
+import { VALID_GIF_BUFFER } from '../helpers/image-fixtures';
+import { defaultConfig, fileUri, openWorkspace } from '../helpers/workspace';
+
+vi.mock('../../src/clipboard/clipboard-manager', () => ({
+  getClipboardManager: vi.fn(),
+}));
+
+const PASTE = 'editor.action.clipboardPasteAction';
+const PASTE_AS = 'editor.action.pasteAs';
+const PREVIEW = 'markdown.togglePreview';
+
+/** A picture of `width` by 2 pixels, with a note in its metadata. */
+async function createImage(format: 'png' | 'jpeg' | 'webp' | 'tiff', width = 4): Promise<Buffer> {
+  return sharp({ create: { width, height: 2, channels: 3, background: '#3366cc' } })
+    .withExif({ IFD0: { Copyright: 'somebody' } })
+    .toFormat(format)
+    .toBuffer();
+}
+
+function screenshot(data: Buffer): ClipboardContent {
+  return { files: [{ mimeType: 'image/png', data }] };
+}
+
+describe('A paste into an editor', () => {
+  let root: string;
+  let elsewhere: string;
+  let config: ExtensionConfig;
+  let readImageWithTool: ReturnType<typeof vi.fn>;
+
+  interface Pasted {
+    readonly result: PasteResult;
+    readonly log: EditorPasteLog;
+  }
+
+  /** Press the shortcut with the cursor in `file`, or in no editor at all. */
+  async function paste(
+    content: ClipboardContent,
+    {
+      file = 'README.md',
+      language = 'markdown',
+      document = createDocument(fileUri(path.join(root, file)), language),
+      interruption,
+      lateBy,
+      ...options
+    }: PasteOptions & {
+      file?: string;
+      language?: string;
+      document?: vscode.TextDocument | null;
+      interruption?: () => void;
+      lateBy?: number;
+    } = {}
+  ): Promise<Pasted> {
+    const log = await installEditorPaste({
+      content,
+      document: document ?? undefined,
+      ...(interruption !== undefined && { interruption }),
+      ...(lateBy !== undefined && { lateBy }),
+    });
+    vi.mocked(vscode.env.clipboard.readText).mockResolvedValue(content.text ?? '');
+    const result = await new PasteHandler().handlePaste(
+      config,
+      createMockLogger(vi),
+      'editor',
+      options
+    );
+    if (lateBy !== undefined) {
+      // Whoever did not wait for it sees it now
+      await new Promise((resolve) => setTimeout(resolve, lateBy + 50));
+    }
+    return { result, log };
+  }
+
+  /** An editor, and what ClipShot types into it by itself. */
+  function editorFor(document: vscode.TextDocument): {
+    document: vscode.TextDocument;
+    typed: string[];
+  } {
+    const typed: string[] = [];
+    return {
+      document,
+      typed,
+      selections: [{ isEmpty: true, active: { line: 3, character: 0 } }],
+      edit: vi.fn((build: (builder: { insert: (at: unknown, text: string) => void }) => void) => {
+        build({ insert: (_at, text) => typed.push(text) });
+        (document as { version: number }).version += 1;
+        return Promise.resolve(true);
+      }),
+    } as never;
+  }
+
+  /** A file outside the workspace, as the file manager copies it. */
+  async function copiedFile(name: string, mimeType: string, data: Buffer): Promise<ClipboardFile> {
+    const file = path.join(elsewhere, name);
+    await fs.writeFile(file, data);
+    return { mimeType, data, uri: fileUri(file) };
+  }
+
+  /** The names in the folder that images are saved in. */
+  async function savedNames(folder = root): Promise<string[]> {
+    return fs.readdir(path.join(folder, config.saveDirectory)).catch(() => []);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearSequenceCache();
+    const base = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'clipshot-editor-'));
+    root = path.join(base, 'workspace');
+    elsewhere = path.join(base, 'elsewhere');
+    await fs.mkdir(root);
+    await fs.mkdir(elsewhere);
+    config = defaultConfig();
+    config.fileName.pattern = 'shot_${seq3}';
+    openWorkspace([root]);
+
+    readImageWithTool = vi.fn().mockResolvedValue({ hasImage: false, hasText: false, imageBuffer: null });
+    vi.mocked(getClipboardManager).mockReturnValue({
+      getImageData: readImageWithTool,
+      cleanup: vi.fn().mockResolvedValue(undefined),
+    } as never);
+    vi.mocked(vscode.workspace.fs.readFile).mockImplementation((uri) => fs.readFile(uri.fsPath));
+    vi.mocked(vscode.env.clipboard.writeText).mockResolvedValue(undefined);
+    (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = undefined;
+    (vscode.window as unknown as { visibleTextEditors: unknown[] }).visibleTextEditors = [];
+  });
+
+  afterEach(async () => {
+    // A provider that stays would be asked on every paste of text
+    for (const registrar of [
+      vscode.languages.registerDocumentPasteEditProvider,
+      vscode.workspace.onDidChangeTextDocument,
+    ]) {
+      for (const { value } of vi.mocked(registrar as () => unknown).mock.results) {
+        expect((value as { dispose: unknown }).dispose).toHaveBeenCalledTimes(1);
+      }
+    }
+    clearSequenceCache();
+    await fs.rm(path.dirname(root), { recursive: true, force: true });
+  });
+
+  describe('of a screenshot', () => {
+    it('saves it and inserts the reference, without starting a clipboard tool', async () => {
+      const image = await createImage('png');
+
+      const { result, log } = await paste(screenshot(image), { file: 'docs/guide.md' });
+
+      expect(log).toEqual({
+        inserted: ['![shot_001.png](../.clipshot/shot_001.png)'],
+        commands: [PASTE_AS],
+      });
+      expect(result).toMatchObject({
+        success: true,
+        destination: 'editor',
+        insertedText: log.inserted[0],
+        linked: [],
+        saved: [{ relativePath: './.clipshot/shot_001.png', dimensions: { width: 4, height: 2 } }],
+      });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+      expect(getClipboardManager).not.toHaveBeenCalled();
+      expect(vscode.env.clipboard.writeText).not.toHaveBeenCalled();
+    });
+
+    it('takes the image when there is text with it, such as cells of a spreadsheet', async () => {
+      const image = await createImage('png');
+
+      const { log } = await paste({ ...screenshot(image), text: 'a\tb' });
+
+      expect(log.inserted).toEqual(['![shot_001.png](./.clipshot/shot_001.png)']);
+    });
+
+    it('saves into the workspace folder that holds the document', async () => {
+      const second = path.join(elsewhere, 'second');
+      await fs.mkdir(second);
+      openWorkspace([root, second]);
+
+      const { log } = await paste(screenshot(await createImage('png')), {
+        document: createDocument(fileUri(path.join(second, 'README.md')), 'markdown'),
+      });
+
+      expect(log.inserted).toEqual(['![shot_001.png](./.clipshot/shot_001.png)']);
+      expect(await savedNames(second)).toEqual(['shot_001.png']);
+      expect(await savedNames()).toEqual([]);
+    });
+
+    it('links from the notebook, for a cell of one', async () => {
+      const notebook = fileUri(path.join(root, 'notebooks', 'plot.ipynb'));
+      const cell = createDocument(
+        { ...notebook, scheme: 'vscode-notebook-cell' } as vscode.Uri,
+        'markdown'
+      );
+      (vscode.workspace as unknown as { notebookDocuments: unknown[] }).notebookDocuments = [
+        { uri: notebook, getCells: () => [{ document: cell }] },
+      ];
+
+      const { log } = await paste(screenshot(await createImage('png')), { document: cell });
+
+      expect(log.inserted).toEqual(['![shot_001.png](../.clipshot/shot_001.png)']);
+    });
+
+    it('asks for a folder when none is open, and inserts nothing', async () => {
+      openWorkspace([]);
+
+      const { result, log } = await paste(screenshot(await createImage('png')));
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('folder');
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
+    });
+
+    it('reports an image over the limit once, and inserts nothing', async () => {
+      config.limits.maxFileSizeMB = 0.00001;
+
+      const { result, log } = await paste(screenshot(await createImage('png')));
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('large');
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
+      expect(await savedNames()).toEqual([]);
+      expect(getClipboardManager).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('without an image', () => {
+    it('is the ordinary paste, and nothing else', async () => {
+      const { result, log } = await paste({ text: 'a line of text' });
+
+      expect(result).toEqual({ success: true });
+      expect(log).toEqual({ inserted: ['a line of text'], commands: [PASTE_AS, PASTE] });
+      expect(getClipboardManager).not.toHaveBeenCalled();
+    });
+
+    it('opens the preview where the shortcut stands for it', async () => {
+      const { result, log } = await paste({ text: 'text' }, { whenNoImage: 'preview' });
+
+      expect(result).toEqual({ success: true });
+      expect(log.commands).toEqual([PASTE_AS, PREVIEW]);
+    });
+
+    it('pastes when there is no preview to open', async () => {
+      const log = await installEditorPaste({
+        content: { text: 'text' },
+        document: createDocument(fileUri(path.join(root, 'README.md')), 'markdown'),
+      });
+      const execute = vi.mocked(vscode.commands.executeCommand).getMockImplementation()!;
+      vi.mocked(vscode.commands.executeCommand).mockImplementation((async (
+        command: string,
+        ...args: unknown[]
+      ) => {
+        await execute(command, ...args);
+        if (command === PREVIEW) {
+          throw new Error(`command '${PREVIEW}' not found`);
+        }
+      }) as never);
+
+      const result = await new PasteHandler().handlePaste(config, createMockLogger(vi), 'editor', {
+        whenNoImage: 'preview',
+      });
+
+      expect(result).toEqual({ success: true });
+      expect(log.commands).toEqual([PASTE_AS, PREVIEW, PASTE]);
+    });
+
+    it('does not ask for an image when ClipShot is turned off', async () => {
+      config.enabled = false;
+
+      const { log } = await paste(screenshot(await createImage('png')));
+
+      expect(log).toEqual({ inserted: [OWN_IMAGE_PASTE], commands: [PASTE] });
+      expect(await savedNames()).toEqual([]);
+    });
+  });
+
+  // VS Code ends a paste as soon as the text or the cursor moves
+  describe('that VS Code gives up', () => {
+    it('puts the reference where the cursor is by then', async () => {
+      const document = createDocument(fileUri(path.join(root, 'README.md')), 'markdown');
+      const editor = editorFor(document);
+      const other = editorFor(createDocument(fileUri(path.join(root, 'other.md')), 'markdown'));
+      (vscode.window as unknown as { visibleTextEditors: unknown[] }).visibleTextEditors = [other, editor];
+
+      const { result } = await paste(screenshot(await createImage('png')), {
+        document,
+        interruption: () => {
+          (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = other;
+        },
+      });
+
+      expect(editor.typed).toEqual(['![shot_001.png](./.clipshot/shot_001.png)']);
+      expect(other.typed).toEqual([]);
+      expect(result.destination).toBe('editor');
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it('leaves the reference on the clipboard when the document is no longer shown', async () => {
+      const { result } = await paste(screenshot(await createImage('png')), {
+        interruption: () => undefined,
+      });
+
+      expect(result).toMatchObject({ success: true, destination: 'clipboard' });
+      expect(vscode.env.clipboard.writeText).toHaveBeenCalledWith(
+        '![shot_001.png](./.clipshot/shot_001.png)'
+      );
+    });
+  });
+
+  // The command is over when the main process has answered, and the paste can
+  // reach the window after that. To VS Code it is an ordinary one then.
+  describe('that comes when the command is over', () => {
+    it('inserts the reference once, and VS Code no copy of its own', async () => {
+      const { result, log } = await paste(screenshot(await createImage('png')), { lateBy: 20 });
+
+      expect(log).toEqual({
+        inserted: ['![shot_001.png](./.clipshot/shot_001.png)'],
+        commands: [PASTE_AS],
+      });
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+      expect(getClipboardManager).not.toHaveBeenCalled();
+    });
+
+    it('pastes a text once', async () => {
+      const { result, log } = await paste({ text: 'a line of text' }, { lateBy: 20 });
+
+      expect(result).toEqual({ success: true });
+      expect(log).toEqual({ inserted: ['a line of text'], commands: [PASTE_AS, PASTE] });
+    });
+
+    it('pastes no text where the shortcut stands for the preview', async () => {
+      const { log } = await paste({ text: 'text' }, { lateBy: 20, whenNoImage: 'preview' });
+
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS, PREVIEW] });
+    });
+
+    it('reports an image it cannot save, and leaves it at that', async () => {
+      config.limits.maxFileSizeMB = 0.00001;
+
+      const { result, log } = await paste(screenshot(await createImage('png')), { lateBy: 20 });
+
+      expect(result.error).toContain('large');
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
+    });
+
+    it('puts the reference where it can when the user types in between', async () => {
+      const { result, log } = await paste(screenshot(await createImage('png')), {
+        lateBy: 20,
+        interruption: () => undefined,
+      });
+
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
+      expect(result).toMatchObject({ success: true, destination: 'clipboard' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+  });
+
+  // How late that is depends on how busy the machine is, and there is no time
+  // after which it cannot come any more
+  describe('that comes long after the command', () => {
+    const REFERENCE = '![shot_001.png](./.clipshot/shot_001.png)';
+    let document: vscode.TextDocument;
+    let editor: ReturnType<typeof editorFor>;
+    let image: Buffer;
+
+    /** A paste that comes when `arrive` is called, and a clipboard tool that has the image too. */
+    async function press(content: ClipboardContent): Promise<{
+      log: EditorPasteLog;
+      logger: ReturnType<typeof createMockLogger>;
+      arrive: () => Promise<void>;
+      handle: () => Promise<PasteResult>;
+    }> {
+      let start: () => void = () => undefined;
+      const lateBy = new Promise<void>((resolve) => (start = resolve));
+      const log = await installEditorPaste({ content, document, lateBy });
+      vi.mocked(vscode.env.clipboard.readText).mockResolvedValue(content.text ?? '');
+      const logger = createMockLogger(vi);
+      return {
+        log,
+        logger,
+        arrive: async () => {
+          start();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        },
+        handle: () => new PasteHandler().handlePaste(config, logger, 'editor'),
+      };
+    }
+
+    beforeEach(async () => {
+      document = createDocument(fileUri(path.join(root, 'README.md')), 'markdown');
+      editor = editorFor(document);
+      (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = editor;
+      image = await createImage('png');
+      readImageWithTool.mockResolvedValue({ hasImage: true, hasText: false, imageBuffer: image });
+    });
+
+    it('waits for it when there is a text to paste, and pastes that once', async () => {
+      const { result, log } = await paste({ text: 'a line of text' }, { document, lateBy: 400 });
+
+      expect(result).toEqual({ success: true });
+      expect(log).toEqual({ inserted: ['a line of text'], commands: [PASTE_AS, PASTE] });
+    });
+
+    it('opens the preview only, where the shortcut stands for it', async () => {
+      const { log } = await paste(
+        { text: 'text' },
+        { document, lateBy: 400, whenNoImage: 'preview' }
+      );
+
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS, PREVIEW] });
+    });
+
+    it('answers it with the image while the clipboard tool is still reading', async () => {
+      const { log, arrive, handle } = await press(screenshot(image));
+      readImageWithTool.mockImplementation(async () => {
+        await arrive();
+        return { hasImage: true, hasText: false, imageBuffer: image };
+      });
+
+      const result = await handle();
+
+      expect(log.inserted).toEqual([REFERENCE]);
+      expect(editor.typed).toEqual([]);
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it('answers it with the image of the tool when that is being saved', async () => {
+      const { log, logger, arrive, handle } = await press(screenshot(image));
+      vi.mocked(logger.debug).mockImplementation((message: string) => {
+        if (message === 'Starting image processing') {
+          void arrive();
+        }
+      });
+
+      const result = await handle();
+
+      expect([...log.inserted, ...editor.typed]).toEqual([REFERENCE]);
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it('does not report a tool that fails when the paste has brought the image', async () => {
+      const { log, arrive, handle } = await press(screenshot(image));
+      readImageWithTool.mockImplementation(async () => {
+        await arrive();
+        throw new Error('the tool has crashed');
+      });
+
+      const result = await handle();
+
+      expect(log.inserted).toEqual([REFERENCE]);
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+    });
+
+    it('takes the image of the tool when the paste comes without one', async () => {
+      const { log, arrive, handle } = await press({});
+      readImageWithTool.mockImplementation(async () => {
+        await arrive();
+        return { hasImage: true, hasText: false, imageBuffer: image };
+      });
+
+      const result = await handle();
+
+      expect(log.inserted).toEqual([]);
+      expect(editor.typed).toEqual([REFERENCE]);
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+    });
+
+    describe('and after the reference is in the document', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      });
+
+      afterEach(() => {
+        // Nobody listens for it for ever
+        vi.advanceTimersByTime(5000);
+        vi.useRealTimers();
+      });
+
+      it('turns it down', async () => {
+        const { log, arrive, handle } = await press(screenshot(image));
+
+        const result = await handle();
+        await arrive();
+
+        expect(editor.typed).toEqual([REFERENCE]);
+        expect(log.inserted).toEqual([]);
+        expect(result).toMatchObject({ success: true, destination: 'editor' });
+        expect(await savedNames()).toEqual(['shot_001.png']);
+      });
+
+      it('leaves a text alone that was copied since', async () => {
+        const content: { files?: readonly ClipboardFile[]; text?: string } = screenshot(image);
+        const { log, arrive, handle } = await press(content);
+
+        await handle();
+        delete content.files;
+        content.text = 'copied since';
+        await arrive();
+
+        expect(log.inserted).toEqual(['copied since']);
+      });
+    });
+  });
+
+  describe('that VS Code does not take', () => {
+    it('is not asked for where the paste options of VS Code are turned off', async () => {
+      const image = await createImage('png');
+      readImageWithTool.mockResolvedValue({ hasImage: true, hasText: false, imageBuffer: image });
+      vi.mocked(vscode.workspace.getConfiguration).mockReturnValueOnce({
+        get: (key: string) => (key === 'pasteAs.enabled' ? false : undefined),
+      } as never);
+
+      const { result, log } = await paste(screenshot(image));
+
+      expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith('editor', undefined);
+      expect(log).toEqual({ inserted: [], commands: [] });
+      expect(result).toMatchObject({ success: true, destination: 'clipboard' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it('does not wait for a paste when its command has failed', async () => {
+      (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = editorFor(
+        createDocument(fileUri(path.join(root, 'README.md')), 'markdown')
+      );
+      vi.mocked(vscode.env.clipboard.readText).mockResolvedValue('text');
+      vi.mocked(vscode.commands.executeCommand).mockImplementation(((command: string) =>
+        command === PASTE_AS
+          ? Promise.reject(new Error('no such command'))
+          : Promise.resolve(undefined)) as never);
+      // The clock stands still, so a wait would never end
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+
+        expect(result).toEqual({ success: true });
+        expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith(PASTE);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('reads the image with a clipboard tool when no editor has the cursor', async () => {
+      const image = await createImage('png');
+      readImageWithTool.mockResolvedValue({ hasImage: true, hasText: false, imageBuffer: image });
+
+      const { result } = await paste(screenshot(image), { document: null });
+
+      expect(result).toMatchObject({ success: true, destination: 'clipboard' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it('does the same when the command of VS Code fails', async () => {
+      readImageWithTool.mockResolvedValue({
+        hasImage: true,
+        hasText: false,
+        imageBuffer: await createImage('png'),
+      });
+      vi.mocked(vscode.commands.executeCommand).mockRejectedValue(new Error('no such command'));
+
+      const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+
+      expect(result).toMatchObject({ success: true, destination: 'clipboard' });
+    });
+
+    it('leaves an ordinary paste that falls into the same moment alone', async () => {
+      const document = createDocument(fileUri(path.join(root, 'README.md')), 'markdown');
+      const content = screenshot(await createImage('png'));
+      const log = await installEditorPaste({ content, document });
+      const execute = vi.mocked(vscode.commands.executeCommand).getMockImplementation()!;
+      vi.mocked(vscode.commands.executeCommand).mockImplementation((async (
+        command: string,
+        ...args: unknown[]
+      ) => {
+        const running = execute(command, ...args);
+        if (command === PASTE_AS) {
+          // The user presses the ordinary shortcut as well
+          await execute(PASTE);
+        }
+        await running;
+      }) as never);
+
+      const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+
+      expect(log.inserted).toEqual([OWN_IMAGE_PASTE, '![shot_001.png](./.clipshot/shot_001.png)']);
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+  });
+
+  describe('of copied files', () => {
+    it('saves them in the order they were copied, one reference to a line', async () => {
+      const second = await copiedFile('b.png', 'image/png', await createImage('png', 6));
+      const first = await copiedFile('a.png', 'image/png', await createImage('png', 5));
+
+      const { result, log } = await paste({
+        // The files arrive in any order; the list says which one came first
+        files: [second, first],
+        uriList: [first.uri!.toString(), second.uri!.toString()],
+        text: 'a.png b.png',
+      });
+
+      expect(log.inserted).toEqual([
+        '![shot_001.png](./.clipshot/shot_001.png)\n![shot_002.png](./.clipshot/shot_002.png)',
+      ]);
+      expect(result.saved?.map((image) => image.dimensions?.width)).toEqual([5, 6]);
+    });
+
+    it.each([
+      ['png', 'image/png'],
+      ['jpeg', 'image/jpeg'],
+      ['webp', 'image/webp'],
+    ] as const)('saves a %s file byte for byte, in its own format', async (format, mimeType) => {
+      const data = await createImage(format);
+      const file = await copiedFile(`photo.${format}`, mimeType, data);
+
+      const { log } = await paste({ files: [file] });
+
+      expect(log.inserted).toEqual([`![shot_001.${format}](./.clipshot/shot_001.${format})`]);
+      expect(await fs.readFile(path.join(root, '.clipshot', `shot_001.${format}`))).toEqual(data);
+    });
+
+    it('converts a file when the settings name a format', async () => {
+      config.output.format = 'webp';
+      const file = await copiedFile('photo.jpg', 'image/jpeg', await createImage('jpeg'));
+
+      const { log } = await paste({ files: [file] });
+
+      expect(log.inserted).toEqual(['![shot_001.webp](./.clipshot/shot_001.webp)']);
+    });
+
+    it('keeps an animation, and the text of a drawing, whatever the settings say', async () => {
+      config.output.format = 'webp';
+      config.resize = { mode: 'fit', maxWidth: 1, maxHeight: 1, preset: null };
+      const drawing = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
+      const files = [
+        await copiedFile('wave.gif', 'image/gif', VALID_GIF_BUFFER),
+        await copiedFile('logo.svg', 'image/svg+xml', drawing),
+      ];
+
+      await paste({ files });
+
+      expect(await savedNames()).toEqual(['shot_001.gif', 'shot_002.svg']);
+      expect(await fs.readFile(path.join(root, '.clipshot', 'shot_001.gif'))).toEqual(VALID_GIF_BUFFER);
+      expect(await fs.readFile(path.join(root, '.clipshot', 'shot_002.svg'))).toEqual(drawing);
+    });
+
+    it('links to a file that is in the workspace, and saves no copy', async () => {
+      const existing = path.join(root, 'images', 'logo.png');
+      await fs.mkdir(path.dirname(existing));
+      await fs.writeFile(existing, await createImage('png'));
+
+      // The Explorer view of VS Code copies addresses only
+      const { result, log } = await paste(
+        { uriList: [fileUri(existing).toString()] },
+        { file: 'docs/guide.md' }
+      );
+
+      expect(log.inserted).toEqual(['![logo.png](../images/logo.png)']);
+      expect(result).toMatchObject({
+        success: true,
+        saved: [],
+        linked: [{ relativePath: './images/logo.png', fileName: 'logo.png' }],
+      });
+      expect(await savedNames()).toEqual([]);
+    });
+
+    it('reads a file from elsewhere when only its address was copied', async () => {
+      const { data, uri } = await copiedFile('far.png', 'image/png', await createImage('png'));
+
+      const { log } = await paste({ uriList: [uri!.toString()] });
+
+      expect(log.inserted).toEqual(['![shot_001.png](./.clipshot/shot_001.png)']);
+      expect(await fs.readFile(path.join(root, '.clipshot', 'shot_001.png'))).toEqual(data);
+    });
+
+    it('pastes what can be saved, and says what could not be', async () => {
+      const good = await copiedFile('good.png', 'image/png', await createImage('png'));
+      const bad = await copiedFile('bad.tiff', 'image/tiff', Buffer.from('II*\0 and nothing else'));
+
+      const { result, log } = await paste({ files: [bad, good] });
+
+      expect(log.inserted).toEqual(['![shot_001.png](./.clipshot/shot_001.png)']);
+      expect(result.success).toBe(true);
+      expect(result.skipped).toEqual({ count: 1, reason: expect.stringMatching(/.+/) as string });
+    });
+
+    it('is a paste of text when none of them is an image', async () => {
+      const { log } = await paste({
+        uriList: [fileUri(path.join(elsewhere, 'notes.txt')).toString()],
+        text: 'notes.txt',
+      });
+
+      expect(log).toEqual({ inserted: ['notes.txt'], commands: [PASTE_AS, PASTE] });
+    });
+  });
+});

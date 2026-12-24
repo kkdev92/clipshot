@@ -56,12 +56,5 @@ node_modules/sharp/install/**
 .vsix-verify-temp/**
 
 # Old tsc output (only keep bundled extension.js)
-dist/**/*.d.ts
-dist/**/*.d.ts.map
-dist/clipboard/**
-dist/config/**
-dist/core/**
-dist/detection/**
-dist/image/**
-dist/keyboard/**
-dist/security/**
+dist/**
+!dist/extension.js

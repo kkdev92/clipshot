@@ -5,11 +5,7 @@
 
 import * as os from 'os';
 import type { Platform } from '../core/types';
-import {
-  DANGEROUS_SHELL_CHARS,
-  WINDOWS_RESERVED_NAMES,
-  LIMITS,
-} from '../core/constants';
+import { WINDOWS_RESERVED_NAMES, LIMITS } from '../core/constants';
 
 /**
  * Get current platform
@@ -123,58 +119,6 @@ export function sanitizeFileName(fileName: string): string {
 }
 
 /**
- * Keep a notification from drawing a link that is written in its text
- *
- * VS Code reads `[text](target)` in a notification as a link, and one to
- * `command:` runs that command when it is clicked. The path in a message
- * holds the save directory of the settings, which a repository can bring
- * along. A character of no width between the two brackets leaves the text
- * looking as it is written.
- *
- * @param message - The message to show
- * @returns The message, with nothing in it to click
- */
-export function plainText(message: string): string {
-  return message.replaceAll('](', ']\u200B(');
-}
-
-/**
- * Check if a string contains dangerous shell characters
- *
- * @param input - The string to check
- * @returns True if dangerous characters are found
- */
-export function containsDangerousChars(input: string): boolean {
-  return DANGEROUS_SHELL_CHARS.test(input);
-}
-
-/**
- * Sanitize a directory path for safe use
- * Removes dangerous characters and normalizes the path
- *
- * @param dirPath - The directory path to sanitize
- * @returns Sanitized directory path
- */
-export function sanitizeDirectoryPath(dirPath: string): string {
-  let sanitized = dirPath;
-
-  // Remove control characters
-  // eslint-disable-next-line no-control-regex
-  sanitized = sanitized.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
-
-  // Normalize path separators (always convert backslashes to forward slashes)
-  sanitized = sanitized.replace(/\\/g, '/');
-
-  // Remove consecutive separators
-  sanitized = sanitized.replace(/\/+/g, '/');
-
-  // Remove leading/trailing separators for relative paths
-  sanitized = sanitized.replace(/^\/+|\/+$/g, '');
-
-  return sanitized;
-}
-
-/**
  * Escape a string for safe use in shell commands
  * Platform-specific escaping
  *
@@ -193,29 +137,4 @@ export function escapeShellArg(input: string): string {
     // Only single quotes need to be escaped
     return `'${input.replace(/'/g, "'\\''")}'`;
   }
-}
-
-/**
- * Sanitize error messages to prevent information leakage
- * Removes sensitive paths and tokens
- *
- * @param message - The error message to sanitize
- * @returns Sanitized error message
- */
-export function sanitizeErrorMessage(message: string): string {
-  let sanitized = message;
-
-  // Redact user directory paths
-  // Windows: C:\Users\username
-  sanitized = sanitized.replace(/[A-Za-z]:\\Users\\[^\\]+/gi, '[USER_DIR]');
-  // Unix: /home/username or /Users/username
-  sanitized = sanitized.replace(/\/(?:home|Users)\/[^/]+/gi, '[USER_DIR]');
-
-  // Redact potential tokens/hashes (32+ hex characters)
-  sanitized = sanitized.replace(/[a-f0-9]{32,}/gi, '[REDACTED]');
-
-  // Redact anything that looks like a password or secret
-  sanitized = sanitized.replace(/(?:password|secret|token|key|api_key|apikey|auth)\s*[=:]\s*\S+/gi, '[REDACTED]');
-
-  return sanitized;
 }

@@ -107,7 +107,7 @@ describe('WindowsClipboardProvider starting PowerShell', () => {
 
     const data = await provider.getImageData();
 
-    expect(data).toEqual({ hasImage: false, hasText: true, imageBuffer: null, format: null });
+    expect(data).toEqual({ hasImage: false, hasText: true, imageBuffer: null });
     expect(starts).toHaveLength(1);
     expect(starts[0].file).toBe('powershell.exe');
     expect(starts[0].args).toEqual([
@@ -136,7 +136,6 @@ describe('WindowsClipboardProvider starting PowerShell', () => {
     const data = await provider.getImageData();
 
     expect(data.hasImage).toBe(true);
-    expect(data.format).toBe('png');
     expect(data.imageBuffer?.equals(png)).toBe(true);
     expect(starts[0].options.env?.CLIP_TEMP_PATH).toMatch(/\.png$/);
     // The rest of the environment goes through untouched

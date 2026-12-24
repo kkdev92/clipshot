@@ -34,7 +34,7 @@ The following development and verification requirements apply when preparing pro
 
 - Node.js 22.12 or later (what CI builds on)
 - npm 10.x or later
-- VS Code 1.138.0 or later — the minimum the extension declares
+- VS Code 1.147.0 or later — the minimum the extension declares
 - Git
 
 ### Development Setup
@@ -70,10 +70,12 @@ src/
 ├── core/                 # Core types and constants
 ├── config/               # Configuration validation
 ├── security/             # Security utilities
-├── clipboard/            # Clipboard providers
+├── keyboard/             # Paste handling: which way a press of the shortcut takes
+├── editor/               # Pasting through VS Code, and the images it hands over
+├── clipboard/            # Clipboard tools, for where VS Code hands over nothing
 ├── image/                # Image processing
-├── keyboard/             # Paste handling
-└── terminal/             # Keeping the paste key working in the integrated terminal
+├── document/             # The text that refers to an image
+└── terminal/             # Getting the path, and the shortcut, into the terminal
 ```
 
 ## Development Workflow
@@ -250,6 +252,10 @@ Settings are checked each time they are read:
 
 The extension requires a trusted workspace and will not operate in untrusted workspaces.
 
+### Agents Window
+
+VS Code starts an extension that has code in its Agents window only if `capabilities.agentsWindow` in `package.json` says that it runs there, or a setting of the user names it. The folder of the session that is open is the workspace folder in that window, and it changes when the user opens another session, so ask VS Code for it at each paste. The window has no status bar: what a user has to know goes into a notification.
+
 ## Security Considerations for Users
 
 1. **Review Save Directory**: Ensure `saveDirectory` is set to a reasonable location
@@ -259,6 +265,6 @@ The extension requires a trusted workspace and will not operate in untrusted wor
 
 ## Known Limitations
 
-- On Windows, PowerShell execution is required for clipboard access
+- On Windows, PowerShell execution is required to paste an image outside an editor
 - The extension cannot validate the content of images for malicious data
 - Symbolic link resolution depends on filesystem support

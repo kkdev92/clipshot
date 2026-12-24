@@ -4,7 +4,6 @@
  */
 
 import type { ClipboardData } from '../core/types';
-import { PNG_SIGNATURE, JPEG_SIGNATURE } from '../core/constants';
 
 /**
  * Interface for clipboard image providers
@@ -39,15 +38,6 @@ export interface IClipboardProvider {
 }
 
 /**
- * Result from clipboard operation
- */
-export interface ClipboardOperationResult {
-  success: boolean;
-  data?: ClipboardData;
-  error?: string;
-}
-
-/**
  * Abstract base class for clipboard providers
  * Provides common functionality
  */
@@ -75,31 +65,6 @@ export abstract class BaseClipboardProvider implements IClipboardProvider {
       hasImage: false,
       hasText: false,
       imageBuffer: null,
-      format: null,
     };
-  }
-
-  /**
-   * Detect image format from buffer magic bytes
-   *
-   * @param buffer - Image data buffer
-   * @returns Detected format ('png' or 'jpeg') or null if unknown
-   */
-  protected detectImageFormat(buffer: Buffer): 'png' | 'jpeg' | null {
-    if (buffer.length < PNG_SIGNATURE.length) {
-      return null;
-    }
-
-    // Check PNG signature
-    if (buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-      return 'png';
-    }
-
-    // Check JPEG signature
-    if (buffer.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE)) {
-      return 'jpeg';
-    }
-
-    return null;
   }
 }

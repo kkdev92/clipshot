@@ -22,38 +22,61 @@ const manifest: unknown = JSON.parse(
   readFileSync(join(__dirname, '..', 'package.json'), 'utf8')
 );
 
+const SHORTCUT = {
+  command: PasteImage.descriptor.id,
+  key: 'ctrl+shift+v',
+  mac: 'cmd+shift+v',
+};
+
 /**
- * The keybinding pair, in the order it has to be written.
+ * The keybindings, in the order they have to be written.
  *
  * `assertManifestMatches` does not look at keybindings — reasonably, since a
- * keybinding is normally presentation. This pair is not: it is how the paste
+ * keybinding is normally presentation. These are not: they are how the paste
  * command learns where the focus is, because VS Code exposes no runtime API
  * for that and `window.activeTextEditor` answers a different question.
  *
  * The order is load-bearing. VS Code weights an extension's keybindings by
  * their index in this array and resolves from the highest weight down, taking
- * the first whose `when` clause holds — so the `terminalFocus` entry only wins
- * while it is the later of the two. Swap them, drop the `when`, or change the
+ * the first whose `when` clause holds. The one for Markdown therefore comes
+ * after the one for every editor. Swap entries, drop a `when`, or change the
  * `args` and `Ctrl+Shift+V` in a terminal goes quietly back to writing into a
  * background editor, which is the bug in issue #69. Nothing else in this suite
  * would see it.
  *
- * The command id is deliberately the same in both. VS Code checks
+ * What the clauses leave out is what VS Code does with the same keys: with
+ * ClipShot turned off, in a chat, in the preview of a Markdown document, and in
+ * a notebook with a cell selected rather than edited.
+ *
+ * The command id is deliberately the same in all of them. VS Code checks
  * `terminal.integrated.commandsToSkipShell` against the id a keybinding
  * resolves to, so keeping it means the entry ClipShot wrote once in 0.6.0
  * still covers the terminal route — no second migration of anyone's settings.
  */
 const EXPECTED_KEYBINDINGS = [
   {
-    command: PasteImage.descriptor.id,
-    key: 'ctrl+shift+v',
-    mac: 'cmd+shift+v',
+    ...SHORTCUT,
+    when:
+      'config.clipshot.enabled && !editorTextFocus && !terminalFocus && !chatInputHasFocus' +
+      ' && (!notebookEditorFocused || inputFocus)' +
+      " && activeCustomEditorId != 'vscode.markdown.preview.editor'",
+    args: { surface: 'other' },
   },
   {
-    command: PasteImage.descriptor.id,
-    key: 'ctrl+shift+v',
-    mac: 'cmd+shift+v',
-    when: 'terminalFocus',
+    ...SHORTCUT,
+    when: 'config.clipshot.enabled && editorTextFocus',
+    args: { surface: 'editor' },
+  },
+  {
+    ...SHORTCUT,
+    when:
+      'config.clipshot.enabled && editorTextFocus && !notebookEditorFocused' +
+      ' && resourceLangId =~ /^(markdown|prompt|instructions|chatagent|skill)$/',
+    args: { surface: 'editor', whenNoImage: 'preview' },
+  },
+  {
+    ...SHORTCUT,
+    when: 'config.clipshot.enabled && terminalFocus',
     args: { surface: 'terminal' },
   },
 ];
@@ -71,7 +94,13 @@ describe('package.json', () => {
     });
   });
 
-  it('contributes the keybinding pair the terminal routing depends on', () => {
+  it('says that it runs in the Agents window', () => {
+    // VS Code does not start an extension with code there unless it is told to
+    const { capabilities } = manifest as { capabilities: { agentsWindow?: unknown } };
+    expect(capabilities.agentsWindow).toEqual({ supported: true });
+  });
+
+  it('contributes the keybindings that say where the focus is', () => {
     const { contributes } = manifest as { contributes: { keybindings?: unknown } };
     expect(contributes.keybindings).toEqual(EXPECTED_KEYBINDINGS);
   });
