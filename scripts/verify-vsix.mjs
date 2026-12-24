@@ -241,8 +241,10 @@ function verifyNotices(extractDir) {
     );
 
   for (const name of packages) {
-    // The packages of sharp for one platform are in the list as a group
-    if (listed.has(name.replace(/^(@img\/sharp-libvips|@img\/sharp)-.+$/, '$1-*'))) {
+    // The packages of sharp for one platform are in the list as a group. The one
+    // for WebAssembly has other licenses, and an entry of its own. npm 10 installs
+    // it and npm 11 does not, so a package built with npm 11 lacks it.
+    if (listed.has(name.replace(/^(@img\/sharp-libvips|@img\/sharp)-(?!wasm32$).+$/, '$1-*'))) {
       console.log(`  ✓ ${name}`);
     } else {
       console.log(`  ✗ ${name}: NOT LISTED`);
