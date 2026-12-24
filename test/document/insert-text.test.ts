@@ -8,10 +8,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import * as vscode from 'vscode';
 import type { ExtensionConfig, ImageFile } from '../../src/core/types';
-import { fileUriOf, formatReference } from '../../src/document/insert-text';
+import { fileUriOf, needsDimensions, referTo } from '../../src/document/insert-text';
 import { toImageFile } from '../../src/image/image-file';
-import { createDocument } from '../helpers/editor-paste';
+import { createDocument, createPlace } from '../helpers/document';
 import { fileUri, remoteUri } from '../helpers/uri';
+import { defaultConfig } from '../helpers/workspace';
 
 const IMAGE: ImageFile = toImageFile(
   fileUri('/workspace/.clipshot/image_001.png'),
@@ -26,7 +27,7 @@ function insertAs(
   format: ExtensionConfig['insert']['format'],
   overrides: Partial<ExtensionConfig['insert']> = {}
 ): ExtensionConfig['insert'] {
-  return { format, altSource: 'filename', altLiteral: 'a picture', ...overrides };
+  return { ...defaultConfig().insert, format, altLiteral: 'a picture', ...overrides };
 }
 
 function documentOf(
@@ -37,7 +38,16 @@ function documentOf(
   return createDocument(uri as vscode.Uri, languageId, isUntitled);
 }
 
-describe('formatReference', () => {
+/** The text for one image. */
+function formatReference(
+  image: ImageFile,
+  insert: ExtensionConfig['insert'],
+  document?: vscode.TextDocument
+): string {
+  return referTo([image], insert, { document }).text;
+}
+
+describe('referTo', () => {
   it.each([
     ['markdown', MARKDOWN],
     ['html', HTML],
@@ -117,6 +127,237 @@ describe('formatReference', () => {
         '![a.png](./.clipshot/a.png)'
       );
     });
+  });
+});
+
+/** The text for `images` at the `|` in a document, or in place of what is between two of them. */
+function pasteAt(
+  languageId: string,
+  marked: string,
+  overrides: Partial<ExtensionConfig['insert']> = {},
+  images: Parameters<typeof referTo>[0] = [IMAGE]
+): ReturnType<typeof referTo> {
+  const place = createPlace(fileUri('/workspace/docs/a.txt'), languageId, marked);
+  return referTo(images, insertAs('auto', overrides), place);
+}
+
+const UP = '../.clipshot/image_001.png';
+const OTHER = toImageFile(fileUri('/workspace/my shots/a [b].png'), fileUri('/workspace'));
+
+describe('referTo, in the format of the document', () => {
+  it.each([
+    ['mdx', `![image_001.png](${UP})`],
+    ['quarto', `![image_001.png](${UP})`],
+    ['rmd', `![image_001.png](${UP})`],
+    ['prompt', `![image_001.png](${UP})`],
+    ['instructions', `![image_001.png](${UP})`],
+    ['chatagent', `![image_001.png](${UP})`],
+    ['skill', `![image_001.png](${UP})`],
+    ['asciidoc', `image::${UP}[image_001.png]`],
+    ['restructuredtext', `.. image:: ${UP}\n   :alt: image_001.png`],
+    ['latex', `\\includegraphics{${UP}}`],
+    ['tex', `\\includegraphics{${UP}}`],
+    ['typst', `#image("${UP}", alt: "image_001.png")`],
+  ])('is an image of %s', (language, expected) => {
+    expect(pasteAt(language, '|').text).toBe(expected);
+  });
+
+  it.each([
+    ['asciidoc', 'image::../my shots/a %5Bb%5D.png[a [b].png]'],
+    ['restructuredtext', '.. image:: ../my\\ shots/a\\ [b].png\n   :alt: a [b].png'],
+    ['latex', '\\includegraphics{../my shots/a [b].png}'],
+    ['typst', '#image("../my shots/a [b].png", alt: "a [b].png")'],
+  ])('writes a path with spaces and brackets the way %s reads it', (language, expected) => {
+    expect(pasteAt(language, '|', {}, [OTHER]).text).toBe(expected);
+  });
+
+  it('is an image within the line in AsciiDoc, where the line or its paragraph goes on', () => {
+    const inline = `image:${UP}[image_001.png]`;
+    expect(pasteAt('asciidoc', 'See | for more').text).toBe(inline);
+    expect(pasteAt('asciidoc', 'A paragraph\n|').text).toBe(inline);
+    expect(pasteAt('asciidoc', 'A paragraph\n\n  |  \nMore').text).toBe(`image::${UP}[image_001.png]`);
+    expect(pasteAt('asciidoc', 'See |', {}, [OTHER]).text).toBe(
+      'image:../my shots/a %5Bb%5D.png[a [b\\].png]'
+    );
+  });
+
+  it.each([
+    ['a line of its own', 'Text\n\n|\n\nText', '', ''],
+    ['the end of a paragraph', 'Text|\n\nText', '\n\n', ''],
+    ['the start of one', '|Text', '', '\n\n'],
+    ['the middle of a line', 'Text | text', '\n\n', '\n\n'],
+    ['the line between two others', 'Text\n|\nText', '\n', '\n'],
+  ])('puts an empty line around a directive on %s', (_case, marked, above, below) => {
+    expect(pasteAt('restructuredtext', marked).text).toBe(
+      `${above}.. image:: ${UP}\n   :alt: image_001.png${below}`
+    );
+  });
+
+  it('has no option for an alternative text that is empty', () => {
+    const insert = { altSource: 'literal', altLiteral: '' } as const;
+    expect(pasteAt('restructuredtext', '|', insert).text).toBe(`.. image:: ${UP}`);
+  });
+
+  it('keeps several images apart', () => {
+    expect(pasteAt('asciidoc', '|', {}, [IMAGE, IMAGE]).text).toBe(
+      `image::${UP}[image_001.png]\nimage::${UP}[image_001.png]`
+    );
+    const directive = `.. image:: ${UP}\n   :alt: image_001.png`;
+    expect(pasteAt('restructuredtext', 'Text|', {}, [IMAGE, IMAGE]).text).toBe(
+      `\n\n${directive}\n${directive}`
+    );
+  });
+});
+
+describe('referTo, where a reference has been started', () => {
+  it.each([
+    ['markdown', '![Overview](|)', UP],
+    ['markdown', '![Overview](|', UP],
+    ['markdown', '![Overview](<|>)', UP],
+    ['markdown', '![Overview](|../old.png|)', UP],
+    ['markdown', '<img alt="Overview" src="|" />', UP],
+    ['html', "<img src='|../old.png|'>", UP],
+    ['asciidoc', 'See image:|[Overview]', UP],
+    ['asciidoc', 'image::|[]', UP],
+    ['restructuredtext', '.. figure:: |', UP],
+    ['latex', '  \\includegraphics[width=\\linewidth]{|}', UP],
+    ['typst', '#figure(image("|"))', UP],
+  ])('is only the path, in %s: %s', (language, marked, expected) => {
+    expect(pasteAt(language, marked).text).toBe(expected);
+  });
+
+  it('writes the path the way it has to be there', () => {
+    expect(pasteAt('markdown', '![a](|)', {}, [OTHER]).text).toBe('../my%20shots/a%20[b].png');
+    expect(pasteAt('restructuredtext', '.. image:: |', {}, [OTHER]).text).toBe(
+      '../my\\ shots/a\\ [b].png'
+    );
+  });
+
+  it('is only the path whatever format or template is set', () => {
+    expect(pasteAt('markdown', '![a](|)', { format: 'html' }).text).toBe(UP);
+    expect(pasteAt('markdown', '![a](|)', { template: 'x' }).text).toBe(UP);
+  });
+
+  it('goes by the end of the line up to the cursor only', () => {
+    expect(pasteAt('markdown', '![a](b) |').text).toBe(`![image_001.png](${UP})`);
+    expect(pasteAt('markdown', `${'x'.repeat(5000)}](|`).text).toBe(UP);
+  });
+
+  it('is whole references for several images', () => {
+    expect(pasteAt('markdown', '![a](|)', {}, [IMAGE, IMAGE]).text).toContain('\n');
+  });
+});
+
+describe('referTo, in place of something selected', () => {
+  it.each([
+    ['markdown', '|System overview|', `![System overview](${UP})`],
+    ['markdown', '| TCP/IP [layers] |', `![TCP/IP \\[layers\\]](${UP})`],
+    ['markdown', '|![Old \\[1\\]](../old (1).png)|', `![Old \\[1\\]](${UP})`],
+    ['markdown', '|![](../old.png)|', `![](${UP})`],
+    ['markdown', '|<img src="a.png" alt="A &amp; B">|', `![A & B](${UP})`],
+    ['html', '|<img alt=\'A &amp; B\' src="a.png">|', `<img src="${UP}" alt="A &amp; B" />`],
+    ['asciidoc', 'See |a, b|', `image:${UP}["a, b"]`],
+    ['restructuredtext', '|Overview|', `.. image:: ${UP}\n   :alt: Overview`],
+    ['latex', '|Overview|', `\\includegraphics[alt={Overview}]{${UP}}`],
+    ['typst', '|the "core"|', `#image("${UP}", alt: "the \\"core\\"")`],
+  ])('takes it for the alternative text, in %s: %s', (language, marked, expected) => {
+    expect(pasteAt(language, marked).text).toBe(expected);
+  });
+
+  it.each([
+    ['nothing but spaces', '|  |'],
+    ['a path', '|../old/picture|'],
+    ['the name of an image', '|my picture.PNG|'],
+    ['an address', '|see https://example.com/a|'],
+    ['a tag', '|<video controls>|'],
+    ['several lines', '|One\nTwo|'],
+    ['a long passage', `|${'word '.repeat(150)}|`],
+    ['an image in AsciiDoc', '|image::old.png[Old]|'],
+    ['an image in LaTeX', '|\\includegraphics{old}|'],
+    ['an image in Typst', '|#image("old", alt: "Old")|'],
+  ])('does not take %s for it', (_case, marked) => {
+    expect(pasteAt('markdown', marked).text).toBe(`![image_001.png](${UP})`);
+  });
+
+  it('is the path alone where there is no alternative text', () => {
+    expect(pasteAt('typescript', '|name|').text).toBe(PATH);
+  });
+
+  it('does not describe several images with it', () => {
+    expect(pasteAt('markdown', '|Overview|', {}, [IMAGE, IMAGE]).text).not.toContain('Overview');
+  });
+});
+
+describe('referTo, with a template', () => {
+  const image = { ...OTHER, dimensions: { width: 640, height: 480 } };
+
+  it('fills it in', () => {
+    const template =
+      '<Image src="${url}" alt="${alt}" width={${width}} height={${height}} /> ${path} ${workspacePath} ${fileName} ${other}';
+    expect(pasteAt('typescriptreact', '|', { template }, [image]).text).toBe(
+      '<Image src="../my%20shots/a%20[b].png" alt="a [b].png" width={640} height={480} /> ' +
+        '../my shots/a [b].png ./my shots/a [b].png a [b].png ${other}'
+    );
+  });
+
+  it('comes before the format, and is only for documents', () => {
+    const insert = insertAs('html', { template: 'T' });
+    expect(referTo([IMAGE], insert, { document: documentOf('markdown') }).text).toBe('T');
+    expect(referTo([IMAGE], insert).text).toBe(HTML);
+  });
+
+  it('takes the alternative text as it is, wherever it is', () => {
+    const template = '${alt} | ${alt}';
+    expect(pasteAt('vue', '|the ${path}|', { template }).text).toBe('the ${path} | the ${path}');
+  });
+
+  it('leaves out a size that is not known', () => {
+    expect(pasteAt('vue', '|', { template: '[${width}x${height}]' }).text).toBe('[x]');
+  });
+
+  it.each([
+    [null, false],
+    ['${alt}', false],
+    ['${width}', true],
+    ['a ${height}', true],
+  ])('says for %j whether the size is asked for: %j', (template, expected) => {
+    expect(needsDimensions(insertAs('auto', { template }))).toBe(expected);
+  });
+});
+
+describe('referTo, with the alternative text selected', () => {
+  const selectAlt = { selectAlt: true };
+
+  it.each([
+    ['markdown', '|', '![${1:image_001.png}](../.clipshot/image_001.png)'],
+    ['latex', '|', '\\\\includegraphics[alt={${1:image_001.png}\\}]{../.clipshot/image_001.png\\}'],
+    ['restructuredtext', 'a|', '\n\n.. image:: ../.clipshot/image_001.png\n   :alt: ${1:image_001.png}'],
+  ])('is a snippet in %s', (language, marked, expected) => {
+    const { snippet } = pasteAt(language, marked, selectAlt);
+    expect(snippet?.value).toBe(expected);
+  });
+
+  it('goes on to the next image', () => {
+    const { snippet, text } = pasteAt('markdown', '|', selectAlt, [IMAGE, OTHER]);
+    expect(snippet?.value).toBe(
+      '![${1:image_001.png}](../.clipshot/image_001.png)\n' +
+        '![${2:a \\\\[b\\\\].png}](../my%20shots/a%20[b].png)'
+    );
+    expect(text).toContain('\n');
+  });
+
+  it('is not one where there is nothing to select', () => {
+    expect(pasteAt('typescript', '|', selectAlt).snippet).toBeUndefined();
+    expect(pasteAt('markdown', '![a](|)', selectAlt).snippet).toBeUndefined();
+    expect(pasteAt('vue', '|', { ...selectAlt, template: '${path}' }).snippet).toBeUndefined();
+  });
+
+  it('leaves the words alone that were selected before', () => {
+    expect(pasteAt('markdown', '|Overview|', selectAlt)).toEqual({ text: `![Overview](${UP})` });
+  });
+
+  it('is off unless it is asked for', () => {
+    expect(pasteAt('markdown', '|').snippet).toBeUndefined();
   });
 });
 

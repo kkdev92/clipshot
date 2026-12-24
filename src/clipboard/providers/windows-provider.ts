@@ -5,6 +5,7 @@
 
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import * as vscode from 'vscode';
 import type { ClipboardData } from '../../core/types';
 import { ClipboardError } from '../../core/errors';
 import { TIMEOUTS } from '../../core/constants';
@@ -201,7 +202,7 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
     this.powerShell = null;
     throw new ClipboardError(
       `PowerShell could not be started: ${executables.join(' and ')} not found`,
-      'PowerShell could not be started'
+      vscode.l10n.t('PowerShell could not be started')
     );
   }
 

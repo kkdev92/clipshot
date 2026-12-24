@@ -16,11 +16,14 @@ import { withTimeout } from '@kkdev92/vscode-ext-kit';
 import { EXTENSION_ID, VSCODE_COMMANDS } from '../core/constants';
 import { toErrorFields } from '../core/errors';
 import type { Logger } from '../core/types';
+import type { Insertion } from '../document/insert-text';
 
 /** What VS Code hands over in the middle of a paste. */
 export interface Handover {
   /** The document with the cursor in it. */
   readonly document: vscode.TextDocument;
+  /** What is selected in it, or where the cursors are. */
+  readonly ranges: readonly vscode.Range[];
   readonly clipboard: vscode.DataTransfer;
 }
 
@@ -97,7 +100,7 @@ export function canPasteThroughEditor(document: vscode.TextDocument | undefined)
  * forgotten by then who asked, and makes an ordinary paste of it. So whoever
  * pastes in its place keeps this open, or the image is there twice.
  */
-export class EditorPaste<Answer extends { readonly text: string }> implements vscode.Disposable {
+export class EditorPaste<Answer extends Insertion> implements vscode.Disposable {
   private readonly kind = vscode.DocumentDropOrPasteEditKind.Empty.append(EXTENSION_ID, 'image');
   private readonly registrations: vscode.Disposable[];
   private onAsked!: () => void;
@@ -127,9 +130,9 @@ export class EditorPaste<Answer extends { readonly text: string }> implements vs
       vscode.languages.registerDocumentPasteEditProvider(
         EVERY_DOCUMENT,
         {
-          provideDocumentPasteEdits: (document, _ranges, clipboard, context) =>
+          provideDocumentPasteEdits: (document, ranges, clipboard, context) =>
             this.provide(
-              { document, clipboard },
+              { document, ranges, clipboard },
               context.triggerKind !== vscode.DocumentPasteTriggerKind.PasteAs
             ),
         },
@@ -224,12 +227,14 @@ export class EditorPaste<Answer extends { readonly text: string }> implements vs
     };
     this.onAsked();
     // A failure is for the caller to report; to VS Code it is an empty paste
-    const text = (await this.asked.answer.catch(() => undefined))?.text ?? '';
-    this.expected = { document, line: text.split('\n', 1)[0] ?? '' };
-    return [new vscode.DocumentPasteEdit(text, 'Paste image', this.kind)];
+    const { text, snippet }: Insertion = (await this.asked.answer.catch(() => undefined)) ?? {
+      text: '',
+    };
+    this.expected = { document, line: text.split('\n').find((line) => line !== '') ?? '' };
+    return [new vscode.DocumentPasteEdit(snippet ?? text, vscode.l10n.t('Paste image'), this.kind)];
   }
 
-  /** Only the first line counts, because the others can be indented on the way. */
+  /** Only one line counts, because the lines can be indented on the way. */
   private watch({ document, contentChanges }: vscode.TextDocumentChangeEvent): void {
     const { expected } = this;
     if (expected === undefined || expected.line === '' || expected.document !== document) {

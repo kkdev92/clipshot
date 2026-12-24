@@ -38,6 +38,20 @@ suite('ClipShot Extension E2E Tests', () => {
     );
   });
 
+  test('Every command of the manifest should be registered, and have a title', async () => {
+    const registered = await vscode.commands.getCommands(true);
+    const extension = vscode.extensions.getExtension('kkdev92.clipshot');
+    const commands: { command: string; title: string }[] =
+      extension?.packageJSON.contributes.commands ?? [];
+
+    assert.ok(commands.length > 0, 'The manifest has no commands');
+    for (const { command, title } of commands) {
+      assert.ok(registered.includes(command), `${command} is not registered`);
+      // `%key%` stays as it is when package.nls.json has no text for it
+      assert.ok(!title.includes('%'), `${command} has no title: ${title}`);
+    }
+  });
+
   test('Extension should have configuration', () => {
     const config = vscode.workspace.getConfiguration('clipshot');
     assert.ok(config, 'Configuration not found');
@@ -147,6 +161,22 @@ suite('ClipShot Configuration E2E Tests', () => {
     }
   });
 
+  test('Should be able to set a value for a language', async () => {
+    const latex = { languageId: 'latex' };
+    const config = vscode.workspace.getConfiguration('clipshot', latex);
+    const read = (scope?: vscode.ConfigurationScope): string | undefined =>
+      vscode.workspace.getConfiguration('clipshot', scope).get<string>('saveDirectory');
+
+    try {
+      await config.update('saveDirectory', 'figures', vscode.ConfigurationTarget.Global, true);
+
+      assert.strictEqual(read(latex), 'figures', 'The value of the language is not used');
+      assert.strictEqual(read(), '.clipshot', 'The value of the language is used elsewhere');
+    } finally {
+      await config.update('saveDirectory', undefined, vscode.ConfigurationTarget.Global, true);
+    }
+  });
+
   test('Should validate output format options', () => {
     const config = vscode.workspace.getConfiguration('clipshot');
     const format = config.get<string>('output.format');
@@ -164,7 +194,16 @@ suite('ClipShot Configuration E2E Tests', () => {
     const insertFormat = config.get<string>('insert.format');
 
     // Insert format should be one of the allowed values
-    const validFormats = ['auto', 'path', 'markdown', 'html'];
+    const validFormats = [
+      'auto',
+      'path',
+      'markdown',
+      'html',
+      'asciidoc',
+      'restructuredtext',
+      'latex',
+      'typst',
+    ];
     assert.ok(
       validFormats.includes(insertFormat!),
       `Invalid insert format: ${insertFormat}. Expected one of: ${validFormats.join(', ')}`

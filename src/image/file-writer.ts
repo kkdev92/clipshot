@@ -6,6 +6,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import * as vscode from 'vscode';
 import { FileOperationError } from '../core/errors';
 import { ATOMIC_WRITE_SUFFIX } from '../core/constants';
 import { validatePathInsideWorkspace } from '../security/path-validator';
@@ -133,7 +134,7 @@ export class FileWriter {
     } catch (error) {
       throw new FileOperationError(
         `Failed to write file: ${error instanceof Error ? error.message : String(error)}`,
-        'Failed to save image file'
+        vscode.l10n.t('Failed to save image file')
       );
     } finally {
       // The image has its own name by now, or the write failed. Either way the

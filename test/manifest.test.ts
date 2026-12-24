@@ -16,7 +16,8 @@ import { assertManifestMatches } from '@kkdev92/vscode-ext-kit/testing';
 import { describe, expect, it } from 'vitest';
 
 import { MARKETPLACE_ID } from '../src/core/constants';
-import { EnableInTerminal, PasteImage } from '../src/extension';
+import { FORMAT_OF_LANGUAGE } from '../src/document/formats';
+import { EnableInTerminal, FindUnusedImages, PasteImage } from '../src/extension';
 import { Settings } from '../src/config/schema';
 
 const manifest: unknown = JSON.parse(
@@ -90,7 +91,7 @@ describe('package.json', () => {
     // holds engines.vscode to the floor of the kit this extension is built on.
     assertManifestMatches(manifest, {
       settings: [Settings],
-      commands: [PasteImage, EnableInTerminal],
+      commands: [PasteImage, EnableInTerminal, FindUnusedImages],
       engines: true,
     });
   });
@@ -103,6 +104,36 @@ describe('package.json', () => {
   it('is known to VS Code by the name src looks itself up with', () => {
     const { publisher, name } = manifest as { publisher: string; name: string };
     expect(`${publisher}.${name}`).toBe(MARKETPLACE_ID);
+  });
+
+  // Pasting works in every document. An entry in the menu of each would be in
+  // the way in code, where hardly anybody pastes an image.
+  it('has a menu entry in the documents that have a way to show an image', () => {
+    const { contributes } = manifest as {
+      contributes: { menus: Record<string, { command: string; when: string }[]> };
+    };
+    expect(contributes.menus['editor/context']).toEqual([
+      {
+        command: PasteImage.descriptor.id,
+        when:
+          'config.clipshot.enabled && !editorReadonly && resourceLangId =~ ' +
+          `/^(${[...FORMAT_OF_LANGUAGE.keys()].join('|')})$/`,
+        group: '9_cutcopypaste@5',
+      },
+    ]);
+    expect(contributes.menus['terminal/context']).toEqual([
+      { command: PasteImage.descriptor.id, when: 'config.clipshot.enabled', group: '3_edit@3' },
+    ]);
+  });
+
+  // VS Code shows the settings of a section that is titled like the extension
+  // right below its name. Any other title becomes a heading of its own.
+  it('has the settings that belong to no section below its own name', () => {
+    const { displayName, contributes } = manifest as {
+      displayName: string;
+      contributes: { configuration: { title: string }[] };
+    };
+    expect(contributes.configuration[0]?.title).toBe(displayName);
   });
 
   it('says that it runs in the Agents window', () => {

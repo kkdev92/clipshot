@@ -14,6 +14,7 @@ import type {
   SavedFormat,
   Logger,
 } from '../core/types';
+import { LIMITS } from '../core/constants';
 import { ImageProcessingError, FileSizeLimitError, toErrorFields } from '../core/errors';
 import { detectImageFormat, type DetectedFormat } from './image-format';
 import { toImageFile } from './image-file';
@@ -21,6 +22,7 @@ import { PathGenerator } from './path-generator';
 import { FileWriter } from './file-writer';
 import { isFastCompressedPng, readPngDimensions, stripPng } from './png';
 import { writeRemoteFile } from './remote-file';
+import { documentVariables, resolveDirectory, timeVariables } from './variables';
 
 // Sharp is dynamically imported to handle cases where it's not available
 
@@ -45,9 +47,13 @@ type SharpInstance = {
     fit?: 'contain' | 'cover' | 'fill' | 'inside' | 'outside';
     withoutEnlargement?: boolean;
   }): SharpInstance;
-  png(options?: { compressionLevel?: number; progressive?: boolean }): SharpInstance;
+  png(options?: {
+    compressionLevel?: number;
+    progressive?: boolean;
+    palette?: boolean;
+  }): SharpInstance;
   jpeg(options?: { quality?: number; progressive?: boolean; mozjpeg?: boolean }): SharpInstance;
-  webp(options?: { quality?: number }): SharpInstance;
+  webp(options?: { quality?: number; lossless?: boolean }): SharpInstance;
   toBuffer(): Promise<Buffer>;
   toBuffer(options: { resolveWithObject: true }): Promise<{ data: Buffer; info: OutputInfo }>;
 };
@@ -103,6 +109,19 @@ export function getSharpLoadError(): unknown {
   return sharpLoadError;
 }
 
+/** Width and height of an image as it is shown, or null when nothing can tell. */
+export async function measureImage(buffer: Buffer): Promise<ImageDimensions | null> {
+  const sharp = await loadSharp();
+  if (sharp === null) {
+    return readPngDimensions(buffer);
+  }
+  try {
+    return (await sharp.default(buffer).metadata()).autoOrient;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Image processing options
  */
@@ -115,7 +134,11 @@ export interface ImageProcessorOptions {
   jpegQuality: number;
   /** WebP quality (1-100) */
   webpQuality: number;
-  /** Maximum file size in MB */
+  /** Whether a WebP image keeps every pixel as it is (default false) */
+  webpLossless?: boolean;
+  /** Whether a PNG gets no more than 256 colors, where that makes it smaller (default false) */
+  pngPalette?: boolean;
+  /** Maximum size in MB of the file that is saved */
   maxFileSizeMB: number;
   /** Resize mode */
   resizeMode: ResizeMode;
@@ -131,6 +154,16 @@ export interface ImageProcessorOptions {
    * PNG, which is what `format` says when nobody has touched the setting.
    */
   isFile?: boolean;
+  /**
+   * The file that is pasted into, for the variables that name it. Left out for
+   * a document without a name, and where there is none.
+   */
+  document?: vscode.Uri | undefined;
+  /**
+   * The time for the names (default: now). The images of one paste have it in
+   * common, or the numbers in their names would start again with every second.
+   */
+  date?: Date;
 }
 
 /** An image ready to be written, and what it is. */
@@ -154,6 +187,14 @@ function formatToSave(source: DetectedFormat | null, options: ImageProcessorOpti
     return options.format;
   }
   return NEVER_DECODED.has(source) || options.format === 'png' ? source : options.format;
+}
+
+/** @throws FileSizeLimitError if there is more data than that */
+function assertSize(data: Buffer, maxSizeMB: number): void {
+  const sizeMB = data.length / (1024 * 1024);
+  if (sizeMB > maxSizeMB) {
+    throw new FileSizeLimitError(sizeMB, maxSizeMB);
+  }
 }
 
 /** Whether the settings limit the size of an image at all. */
@@ -191,7 +232,8 @@ export class ImageProcessor {
    * Process and save an image
    *
    * @param imageBuffer - Raw image data
-   * @param saveDirectory - Directory to save to (relative to workspace)
+   * @param saveDirectory - Directory to save to, from the workspace folder;
+   *   can contain variables
    * @param fileNamePattern - File name pattern
    * @param options - Processing options
    * @returns Processed image result
@@ -208,11 +250,13 @@ export class ImageProcessor {
       resizeMode: options.resizeMode,
     });
 
-    // Check initial buffer size
-    const initialSizeMB = imageBuffer.length / (1024 * 1024);
-    if (initialSizeMB > options.maxFileSizeMB) {
-      throw new FileSizeLimitError(initialSizeMB, options.maxFileSizeMB);
-    }
+    const date = options.date ?? new Date();
+    const document = documentVariables(options.document, this.folder);
+    const directory = resolveDirectory(saveDirectory, { ...document, ...timeVariables(date) });
+
+    // What the settings limit is the file that is saved, and an image can get
+    // much smaller on the way. This is only to not decode just anything.
+    assertSize(imageBuffer, LIMITS.MAX_FILE_SIZE_MB);
 
     // Process the image
     const { buffer: processedBuffer, dimensions, format } = await this.encode(imageBuffer, options);
@@ -222,23 +266,23 @@ export class ImageProcessor {
       dimensions,
     });
 
-    // Check processed size
-    const processedSizeMB = processedBuffer.length / (1024 * 1024);
-    if (processedSizeMB > options.maxFileSizeMB) {
-      throw new FileSizeLimitError(processedSizeMB, options.maxFileSizeMB);
-    }
+    assertSize(processedBuffer, options.maxFileSizeMB);
 
     // Generate the file names to try, in order, with the extension of the
     // format actually written
     const fileNames = this.pathGenerator.generateFileNames(
       fileNamePattern,
       format,
-      undefined,
-      options.sequenceDigits
+      date,
+      options.sequenceDigits,
+      {
+        documentBaseName: document.documentBaseName || 'image',
+        documentFileName: document.documentFileName || 'image',
+        documentExtName: document.documentExtName,
+      }
     );
 
     // Write the file, under the first of the names that is free
-    const directory = saveDirectory.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     const target = vscode.Uri.joinPath(this.folder, directory, fileNames(0));
     const file = toImageFile(await this.write(target, processedBuffer, fileNames), this.folder);
 
@@ -280,9 +324,11 @@ export class ImageProcessor {
 
     const received = source === format ? this.takeAsReceived(buffer, format, options) : null;
     if (received !== null && !(await this.mustShrink(received, options))) {
-      return options.isFile !== true && isFastCompressedPng(received.buffer)
-        ? this.compressAgain(received, options)
-        : received;
+      const isWorthwhile =
+        options.isFile !== true &&
+        format === 'png' &&
+        (options.pngPalette === true || isFastCompressedPng(received.buffer));
+      return isWorthwhile ? this.compressAgain(received, options) : received;
     }
 
     const sharp = await loadSharp();
@@ -321,25 +367,14 @@ export class ImageProcessor {
     if (!isBounded(options) || NEVER_DECODED.has(image.format)) {
       return false;
     }
-    const size = image.dimensions ?? (await this.measure(image.buffer));
+    if (image.dimensions === null && (await loadSharp()) === null) {
+      this.reportMissingSharp();
+    }
+    const size = image.dimensions ?? (await measureImage(image.buffer));
     return size !== null && exceedsBounds(size, options);
   }
 
-  /** Width and height as the image is shown, or null when nothing can tell. */
-  private async measure(buffer: Buffer): Promise<ImageDimensions | null> {
-    const sharp = await loadSharp();
-    if (sharp === null) {
-      this.reportMissingSharp();
-      return null;
-    }
-    try {
-      return (await sharp.default(buffer).metadata()).autoOrient;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Compresses a PNG that was written in a hurry, and keeps the smaller of the two. */
+  /** Compresses a PNG better than it came, and keeps the smaller of the two. */
   private async compressAgain(
     received: EncodedImage,
     options: ImageProcessorOptions
@@ -441,8 +476,7 @@ export class ImageProcessor {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new ImageProcessingError(
-        `Sharp processing failed: ${errorMessage} (format: ${options.format}, resize: ${options.resizeMode})`,
-        'Failed to process image'
+        `Sharp processing failed: ${errorMessage} (format: ${options.format}, resize: ${options.resizeMode})`
       );
     }
   }
@@ -463,11 +497,12 @@ export class ImageProcessor {
         return pipeline.png({
           compressionLevel: 6,
           progressive: false,
+          palette: options.pngPalette === true,
         });
       case 'webp':
-        return pipeline.webp({
-          quality: options.webpQuality,
-        });
+        return pipeline.webp(
+          options.webpLossless === true ? { lossless: true } : { quality: options.webpQuality }
+        );
       case 'jpeg':
       default:
         return pipeline.jpeg({
@@ -504,7 +539,10 @@ export class ImageProcessor {
     options: ImageProcessorOptions
   ): EncodedImage {
     if (source === null) {
-      throw new ImageProcessingError('Invalid image data', 'The clipboard data is not a valid image');
+      throw new ImageProcessingError(
+        'Invalid image data',
+        vscode.l10n.t('The clipboard data is not a valid image')
+      );
     }
 
     // The buffer is returned as-is, so it is saved as the format it is in:
@@ -512,7 +550,9 @@ export class ImageProcessor {
     if (source === 'tiff' || source === 'bmp') {
       throw new ImageProcessingError(
         `Sharp is not available, and the image is ${source.toUpperCase()}`,
-        'This image has to be converted to be saved, and the bundled sharp binary did not load'
+        vscode.l10n.t(
+          'This image has to be converted to be saved, and the bundled sharp binary did not load'
+        )
       );
     }
     if (source !== options.format) {
@@ -530,7 +570,7 @@ export class ImageProcessor {
    * nothing to load it for.
    */
   prepare(options: ImageProcessorOptions): void {
-    if (options.format !== 'png' || isBounded(options)) {
+    if (options.format !== 'png' || options.pngPalette === true || isBounded(options)) {
       void this.isSharpAvailable();
     }
   }

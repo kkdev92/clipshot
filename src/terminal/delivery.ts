@@ -9,7 +9,8 @@
  */
 
 import type * as vscode from 'vscode';
-import type { ExtensionConfig } from '../core/types';
+import type { ExtensionConfig, ImageFile } from '../core/types';
+import { fromHere, pathInside, relativePath } from '../image/image-file';
 
 /**
  * What VS Code calls the AI tools it recognizes in a terminal
@@ -46,6 +47,59 @@ export function isPasted(config: ExtensionConfig, terminal: vscode.Terminal): bo
     case 'auto':
       return AI_TOOLS.has(terminal.state.shell ?? '');
   }
+}
+
+/**
+ * The folder that the shell in a terminal is in
+ *
+ * VS Code knows it where its shell integration works.
+ *
+ * @param terminal - The terminal
+ * @param folder - A folder on the machine that the window is for
+ * @returns undefined when it is not known, or is a path of another system: a
+ *   shell of WSL in a window of Windows has paths of its own for the same files
+ */
+export function shellFolder(
+  terminal: vscode.Terminal | undefined,
+  folder: vscode.Uri
+): vscode.Uri | undefined {
+  const cwd = terminal?.shellIntegration?.cwd;
+  if (cwd === undefined) {
+    return undefined;
+  }
+  // VS Code takes it for a folder of this machine, wherever the terminal is
+  const here = folder.scheme === 'file' ? cwd : folder.with({ path: cwd.path });
+  const isAlike =
+    hasDrive(here) === hasDrive(folder) && (here.authority === '') === (folder.authority === '');
+  return isAlike ? here : undefined;
+}
+
+function hasDrive(uri: vscode.Uri): boolean {
+  return /^\/[a-z]:/i.test(uri.path);
+}
+
+/**
+ * The path of an image, from the folder that the shell in a terminal is in
+ *
+ * Where that is not known, it is taken to be the workspace folder, which is
+ * where a terminal starts. And from somewhere else, the full path is easier to
+ * read than the way there.
+ *
+ * @param image - The image that was saved
+ * @param folder - The workspace folder that it is in
+ * @param terminal - The terminal that gets the path
+ */
+export function pathInShell(
+  image: ImageFile,
+  folder: vscode.Uri,
+  terminal: vscode.Terminal
+): string {
+  const here = shellFolder(terminal, folder);
+  if (here === undefined) {
+    return image.relativePath;
+  }
+  const way = pathInside(folder, here) === undefined ? undefined : relativePath(here, image.uri);
+  return way === undefined ? image.absolutePath.replace(/\\/g, '/') : fromHere(way);
 }
 
 /**

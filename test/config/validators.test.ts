@@ -13,6 +13,7 @@ import {
   validateConfiguration,
   sanitizeConfiguration,
 } from '../../src/config/validators';
+import { defaultConfig } from '../helpers/workspace';
 
 describe('validators', () => {
   describe('validateSaveDirectory', () => {
@@ -52,6 +53,29 @@ describe('validators', () => {
       expect(result.errors.some(e => e.includes('..'))).toBe(true);
     });
 
+    it('should accept every variable, and nothing else in its place', () => {
+      for (const name of [
+        'documentRelativeDirName',
+        'documentBaseName',
+        'documentFileName',
+        'documentExtName',
+        'yyyy',
+        'MM',
+        'dd',
+        'HH',
+        'mm',
+        'ss',
+      ]) {
+        expect(validateSaveDirectory(`a/\${${name}}/b`), name).toEqual({ valid: true, errors: [] });
+      }
+      expect(validateSaveDirectory('a/${seq3}').errors).toEqual([
+        'Unknown variable in save directory: ${seq3}',
+      ]);
+      expect(validateSaveDirectory('a/$(rm)').errors).toEqual([
+        'Save directory contains invalid characters',
+      ]);
+    });
+
     it('should reject dangerous characters', () => {
       const result = validateSaveDirectory('path;rm -rf');
       expect(result.valid).toBe(false);
@@ -70,6 +94,15 @@ describe('validators', () => {
       const result = validateFileNamePattern('');
       expect(result.valid).toBe(false);
       expect(result.errors).toContain('File name pattern cannot be empty');
+    });
+
+    it('should accept the names of the document', () => {
+      expect(
+        validateFileNamePattern('${documentBaseName}_${documentExtName}_${documentFileName}_${seq3}')
+          .valid
+      ).toBe(true);
+      // A file name is not in a folder
+      expect(validateFileNamePattern('${documentRelativeDirName}_${seq3}').valid).toBe(false);
     });
 
     it('should reject invalid tokens', () => {
@@ -193,6 +226,25 @@ describe('validators', () => {
   });
 
   describe('sanitizeConfiguration', () => {
+    it.each([
+      ['', null],
+      ['  ', null],
+      ['${path}', '${path}'],
+      [null, null],
+    ])('takes the template %j for %j', (template, expected) => {
+      const insert = { ...defaultConfig().insert, template };
+      expect(sanitizeConfiguration({ insert }).insert?.template).toBe(expected);
+    });
+
+    it.each([
+      ['', null],
+      ['  ', null],
+      ['/shots/', 'shots'],
+    ])('takes the directory %j for the terminal for %j', (saveDirectory, expected) => {
+      const terminal = { ...defaultConfig().terminal, saveDirectory };
+      expect(sanitizeConfiguration({ terminal }).terminal?.saveDirectory).toBe(expected);
+    });
+
     describe('saveDirectory sanitization', () => {
       it('should convert backslashes to forward slashes', () => {
         const result = sanitizeConfiguration({

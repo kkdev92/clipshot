@@ -112,6 +112,19 @@ describe('Saving an image whose name is taken', () => {
       platform: 'node',
       format: 'cjs',
       logLevel: 'silent',
+      plugins: [
+        {
+          // There is no VS Code in a plain process. The texts for the user are
+          // all that saving an image asks it for.
+          name: 'vscode',
+          setup({ onResolve, onLoad }) {
+            onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'stand-in' }));
+            onLoad({ filter: /./, namespace: 'stand-in' }, () => ({
+              contents: 'exports.l10n = { t: (text) => text };',
+            }));
+          },
+        },
+      ],
     });
     const target = path.join(root, 'images', 'image_20261017_120000_001.png');
     const images = [red, blue, Buffer.alloc(2048, 123)];

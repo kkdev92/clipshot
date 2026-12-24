@@ -20,6 +20,12 @@ import { createMockExtensionContext } from '@kkdev92/vscode-ext-kit/testing';
 vi.mock('../src/keyboard/paste-handler', () => ({
   getPasteHandler: vi.fn(),
 }));
+vi.mock('../src/cleanup/clean-up', () => ({
+  cleanUp: vi.fn(),
+}));
+vi.mock('../src/document/undo-paste', () => ({
+  undoPaste: vi.fn(),
+}));
 
 import type * as vscodeTypes from 'vscode';
 import { COMMANDS, EXTENSION_NAME } from '../src/core/constants';
@@ -215,6 +221,100 @@ describe('extension', () => {
     });
   });
 
+  describe('settings of a paste', () => {
+    const folder = { uri: fileUri('/project'), name: 'project', index: 0 };
+
+    /** What `clipshot.*` was read for since activation. */
+    async function scopesOf(args: unknown): Promise<unknown[]> {
+      stubPasteResult({ success: true });
+      const pasteImage = (await activateAndGetPasteCommand()) as (args: unknown) => Promise<void>;
+      vi.mocked(vscode.workspace.getConfiguration).mockClear();
+      await pasteImage(args);
+      const calls = vi
+        .mocked(vscode.workspace.getConfiguration)
+        .mock.calls.filter(([section]) => section === 'clipshot')
+        .map(([, scope]) => JSON.stringify(scope));
+      return [...new Set(calls)].map((scope) => JSON.parse(scope) as unknown);
+    }
+
+    beforeEach(() => {
+      Object.assign(vscode.workspace, {
+        workspaceFolders: [folder],
+        getWorkspaceFolder: vi.fn(() => folder),
+      });
+      Object.assign(vscode.window, {
+        activeTextEditor: {
+          document: { uri: fileUri('/project/docs/a.md'), languageId: 'markdown', isUntitled: false },
+        },
+        activeTerminal: { state: {} },
+      });
+    });
+
+    it('are the ones for the folder and the language of the document', async () => {
+      expect(await scopesOf({ surface: 'editor' })).toEqual([
+        { uri: JSON.parse(JSON.stringify(folder.uri)) as unknown, languageId: 'markdown' },
+      ]);
+    });
+
+    it.each(['terminal', 'other'])('are the ones for the folder in the pane "%s"', async (surface) => {
+      expect(await scopesOf({ surface })).toEqual([JSON.parse(JSON.stringify(folder.uri))]);
+    });
+
+    it('are read again for the document that VS Code pastes into', async () => {
+      stubPasteResult({ success: true });
+      const pasteImage = await activateAndGetPasteCommand();
+      await pasteImage();
+      const { handlePaste } = pasteHandler.getPasteHandler();
+      const { configFor } = vi.mocked(handlePaste).mock.calls[0]?.[3] as PasteOptions;
+      vi.mocked(vscode.workspace.getConfiguration).mockClear();
+
+      configFor?.({
+        uri: fileUri('/project/a.tex'),
+        languageId: 'latex',
+        isUntitled: false,
+      } as vscodeTypes.TextDocument);
+
+      expect(vi.mocked(vscode.workspace.getConfiguration).mock.calls[0]?.[1]).toMatchObject({
+        languageId: 'latex',
+      });
+    });
+  });
+
+  describe('looking for unused images', () => {
+    it('looks into the save directories of every language and of the terminal', async () => {
+      const forOtherScopes = vi.mocked(vscode.workspace.getConfiguration).getMockImplementation();
+      vi.mocked(vscode.workspace.getConfiguration).mockImplementation(((
+        section?: string,
+        scope?: { uri?: unknown; languageId?: string }
+      ) => {
+        const values: Record<string, unknown> =
+          scope?.languageId === 'latex'
+            ? { saveDirectory: 'figures' }
+            : { 'terminal.saveDirectory': '.shots' };
+        return section === 'clipshot'
+          ? {
+              get: (key: string, fallback?: unknown) => values[key] ?? fallback,
+              inspect: () => ({ languageIds: ['latex'] }),
+            }
+          : forOtherScopes?.(section);
+      }) as never);
+      await extension.activate(createContext());
+      const command = vi
+        .mocked(vscode.commands.registerCommand)
+        .mock.calls.find(([id]) => id === COMMANDS.FIND_UNUSED_IMAGES)?.[1];
+
+      await command?.();
+
+      const { cleanUp } = await import('../src/cleanup/clean-up');
+      const [options] = vi.mocked(cleanUp).mock.calls[0]!;
+      expect(options.directoriesIn(fileUri('/workspace'))).toEqual([
+        '.clipshot',
+        '.shots',
+        'figures',
+      ]);
+    });
+  });
+
   describe('terminal shortcut', () => {
     it('puts the paste command on the skip list when it is not there', async () => {
       const { update } = stubTerminalSkipList([]);
@@ -347,6 +447,39 @@ describe('extension', () => {
       );
     });
 
+    describe('from a menu', () => {
+      async function pasteFromMenu(argument: unknown): Promise<unknown[]> {
+        const handlePaste = vi.fn().mockResolvedValue({ success: true, saved: [image] });
+        vi.mocked(pasteHandler.getPasteHandler).mockReturnValue({ handlePaste } as never);
+        const command = (await activateAndGetPasteCommand()) as (
+          argument: unknown
+        ) => Promise<void>;
+        await command(argument);
+        return handlePaste.mock.calls[0]!.slice(2);
+      }
+
+      afterEach(() => {
+        Object.assign(vscode.window, { terminals: [], activeTerminal: undefined });
+      });
+
+      it('pastes into the terminal that the menu was opened in', async () => {
+        const [one, other] = [{ name: 'one' }, { name: 'other' }];
+        Object.assign(vscode.window, { terminals: [one, other], activeTerminal: one });
+
+        expect(await pasteFromMenu(other)).toEqual([
+          'terminal',
+          expect.objectContaining({ whenNoImage: 'tell', terminal: other }),
+        ]);
+      });
+
+      it('pastes into the document that the menu was opened in', async () => {
+        expect(await pasteFromMenu(fileUri('/workspace/notes.md'))).toEqual([
+          'editor',
+          expect.objectContaining({ whenNoImage: 'tell' }),
+        ]);
+      });
+    });
+
     // A notification for a second of work covers a corner of the window, and
     // the one with the result comes right after it.
     it('shows in the status bar that a clipboard tool is running', async () => {
@@ -461,6 +594,88 @@ describe('extension', () => {
 
       expect(outcome).toBe('returned');
       expect(vscode.window.showInformationMessage).toHaveBeenCalled();
+    });
+
+    describe('that saved an image for a document', () => {
+      const trace = {
+        document: fileUri('/workspace/a.md'),
+        text: '![image_001.png](./.clipshot/image_001.png)',
+        replaced: [''],
+        saved: [image],
+      };
+      let undoPaste: ReturnType<typeof vi.fn<typeof import('../src/document/undo-paste').undoPaste>>;
+
+      /** Paste, and press the button with this title when the notification has one. */
+      async function pasteAndPress(title: string): Promise<void> {
+        stubPasteResult({ success: true, saved: [image], destination: 'editor', trace });
+        vi.mocked(vscode.window.showInformationMessage).mockImplementation(((
+          _message: string,
+          _options: unknown,
+          ...items: readonly { readonly title: string }[]
+        ) => Promise.resolve(items.find((item) => item.title === title))) as never);
+        await (await activateAndGetPasteCommand())();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+
+      beforeEach(async () => {
+        undoPaste = vi.mocked((await import('../src/document/undo-paste')).undoPaste);
+        undoPaste.mockResolvedValue(undefined);
+      });
+
+      it('offers to take it back', async () => {
+        await pasteAndPress('Undo');
+
+        expect(undoPaste).toHaveBeenCalledWith(trace, expect.any(Function));
+        expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+      });
+
+      it('leaves it alone when the notification is closed', async () => {
+        await pasteAndPress('something else');
+
+        expect(notifiedMessages(vscode.window.showInformationMessage)[0]).toContain('Image saved');
+        expect(undoPaste).not.toHaveBeenCalled();
+      });
+
+      it('says what could not be taken back', async () => {
+        undoPaste.mockResolvedValue('./.clipshot/image_001.png was kept');
+
+        await pasteAndPress('Undo');
+
+        expect(notifiedMessages(vscode.window.showWarningMessage)).toEqual([
+          './.clipshot/image_001.png was kept',
+        ]);
+      });
+
+      it('asks with buttons that say what they do', async () => {
+        const answers: boolean[] = [];
+        undoPaste.mockImplementation(async (_trace, ask) => {
+          answers.push(await ask('Delete it?', 'Delete'));
+          return undefined;
+        });
+        vi.mocked(vscode.window.showWarningMessage).mockImplementation(((
+          _message: string,
+          _options: unknown,
+          ...items: readonly { readonly title: string }[]
+        ) => {
+          expect(items.map((item) => item.title)).toEqual(['Delete', 'Keep']);
+          return Promise.resolve(items[0]);
+        }) as never);
+
+        await pasteAndPress('Undo');
+
+        expect(answers).toEqual([true]);
+      });
+
+      it('reports an undo that fails, which nobody waits for', async () => {
+        undoPaste.mockRejectedValue(new Error('the disk is gone'));
+
+        await pasteAndPress('Undo');
+
+        expect(notifiedMessages(vscode.window.showErrorMessage)).toEqual([
+          'The paste could not be undone: the disk is gone',
+        ]);
+        expect(logged('error')).toEqual([expect.stringContaining('the disk is gone')]);
+      });
     });
 
     it('does not leave a failed notification as an unhandled rejection', async () => {

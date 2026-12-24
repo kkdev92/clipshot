@@ -168,24 +168,6 @@ export function createPngWithDimensions(width: number, height: number): Buffer {
 }
 
 /**
- * Create a buffer of specified size (for size limit tests)
- * Fills with PNG-like header to pass validation
- */
-export function createLargeBuffer(sizeBytes: number): Buffer {
-  const buffer = Buffer.alloc(sizeBytes);
-  // Copy PNG signature to make it look like a valid PNG
-  VALID_PNG_BUFFER.copy(buffer, 0, 0, Math.min(VALID_PNG_BUFFER.length, sizeBytes));
-  return buffer;
-}
-
-/**
- * Create a buffer of specified size in MB
- */
-export function createLargeBufferMB(sizeMB: number): Buffer {
-  return createLargeBuffer(sizeMB * 1024 * 1024);
-}
-
-/**
  * PNG dimensions from VALID_PNG_BUFFER
  */
 export const VALID_PNG_DIMENSIONS = { width: 1, height: 1 };

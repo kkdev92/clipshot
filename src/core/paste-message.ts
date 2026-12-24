@@ -2,13 +2,15 @@
  * What to tell the user after a paste
  */
 
+import * as vscode from 'vscode';
+import { KEYS } from './constants';
 import type { ImageFile, PasteResult, ProcessedImage } from './types';
-
-/** The keys that paste, for the message that asks for them. */
-const PASTE_KEYS = process.platform === 'darwin' ? 'Cmd+V' : 'Ctrl+V';
 
 /**
  * The message for a paste that worked
+ *
+ * Each one is a sentence of its own. Put together from parts, it would be in
+ * the word order of English in every language.
  *
  * @returns undefined when no image was pasted, and there is nothing to tell
  */
@@ -18,37 +20,50 @@ export function describePaste(result: PasteResult): string | undefined {
   const [image] = saved;
 
   if (image === undefined) {
-    return linked.length === 0 ? undefined : `Linked to ${nameOf(linked)}`;
+    return linked.length === 0 ? undefined : vscode.l10n.t('Linked to {0}', nameOf(linked));
   }
   const names = nameOf(saved);
-  const others = linked.length === 0 ? '' : `, linked to ${String(linked.length)} more`;
 
   switch (result.destination) {
     case 'clipboard':
       // Nothing received the path, so the message has to say what to do next.
-      return `${titleOf(saved)} saved! Path copied - press ${PASTE_KEYS} to paste: ${names}`;
+      return saved.length === 1
+        ? vscode.l10n.t('Image saved! Path copied - press {0} to paste: {1}', KEYS.PASTE, names)
+        : vscode.l10n.t(
+            '{0} images saved! Path copied - press {1} to paste: {2}',
+            saved.length,
+            KEYS.PASTE,
+            names
+          );
     case 'terminal':
       // Worth naming: the path was typed rather than run, and the cursor is
       // sitting right after it.
-      return `Image saved and path typed into the terminal: ${names}`;
+      return vscode.l10n.t('Image saved and path typed into the terminal: {0}', names);
     case 'terminal-paste':
-      return `Image saved and pasted into the terminal: ${names}`;
+      return vscode.l10n.t('Image saved and pasted into the terminal: {0}', names);
     default:
-      return saved.length === 1
-        ? `Image saved: ${names} (${measuresOf(image)})${others}`
-        : `${titleOf(saved)} saved: ${names}${others}`;
+      if (saved.length === 1) {
+        const measures = measuresOf(image);
+        return linked.length === 0
+          ? vscode.l10n.t('Image saved: {0} ({1})', names, measures)
+          : vscode.l10n.t(
+              'Image saved: {0} ({1}), linked to {2} more',
+              names,
+              measures,
+              linked.length
+            );
+      }
+      return linked.length === 0
+        ? vscode.l10n.t('{0} images saved: {1}', saved.length, names)
+        : vscode.l10n.t('{0} images saved: {1}, linked to {2} more', saved.length, names, linked.length);
   }
-}
-
-function titleOf(images: readonly ImageFile[]): string {
-  return images.length === 1 ? 'Image' : `${String(images.length)} images`;
 }
 
 /** The path of the first image, and how many there are besides it. */
 function nameOf(images: readonly ImageFile[]): string {
-  const [first] = images;
+  const first = images[0]?.relativePath ?? '';
   const rest = images.length - 1;
-  return `${first?.relativePath ?? ''}${rest > 0 ? ` and ${String(rest)} more` : ''}`;
+  return rest > 0 ? vscode.l10n.t('{0} and {1} more', first, rest) : first;
 }
 
 function measuresOf({ fileSize, dimensions }: ProcessedImage): string {

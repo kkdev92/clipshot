@@ -254,7 +254,7 @@ describe('Error Classes', () => {
 
       expect(error.message).toBe('No workspace folder is open');
       expect(error.code).toBe('NO_WORKSPACE');
-      expect(error.userMessage).toBe('Please open a folder to use this extension');
+      expect(error.userMessage).toBe('There is no folder for the image. Open one first');
       expect(error.name).toBe('NoWorkspaceError');
     });
 
@@ -338,7 +338,9 @@ describe('getUserErrorMessage', () => {
     it('should work with derived error classes', () => {
       expect(getUserErrorMessage(new NoImageError())).toBe('No image in clipboard');
       expect(getUserErrorMessage(new ClipboardError('internal'))).toBe('Failed to read clipboard');
-      expect(getUserErrorMessage(new NoWorkspaceError())).toBe('Please open a folder to use this extension');
+      expect(getUserErrorMessage(new NoWorkspaceError(true))).toBe(
+        'There is no folder for the image. Save this document first, or open a folder'
+      );
     });
 
     it('should return custom userMessage from derived classes', () => {

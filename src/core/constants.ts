@@ -2,6 +2,8 @@
  * Constants for ClipShot extension
  */
 
+import type { ResizePreset } from './types';
+
 /**
  * Extension identifier used for configuration and commands
  */
@@ -23,7 +25,21 @@ export const EXTENSION_NAME = 'ClipShot';
 export const COMMANDS = {
   PASTE_IMAGE: `${EXTENSION_ID}.pasteImage`,
   ENABLE_IN_TERMINAL: `${EXTENSION_ID}.enableInTerminal`,
+  FIND_UNUSED_IMAGES: `${EXTENSION_ID}.findUnusedImages`,
 } as const;
+
+/**
+ * How the name of an image file ends
+ */
+export const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?)$/i;
+
+/**
+ * What the keys are called here, for the messages that name them
+ */
+export const KEYS =
+  process.platform === 'darwin'
+    ? { SHORTCUT: 'Cmd+Shift+V', PASTE: 'Cmd+V' }
+    : { SHORTCUT: 'Ctrl+Shift+V', PASTE: 'Ctrl+V' };
 
 /**
  * Configuration key prefix
@@ -42,45 +58,53 @@ export const DEFAULTS = {
   OUTPUT_FORMAT: 'png' as const,
   JPEG_QUALITY: 80,
   WEBP_QUALITY: 80,
+  WEBP_LOSSLESS: false,
+  PNG_PALETTE: false,
   RESIZE_MODE: 'off' as const,
   RESIZE_MAX_WIDTH: 1200 as number | null,
   RESIZE_MAX_HEIGHT: 1200 as number | null,
-  RESIZE_PRESET: null as 'ai-optimized' | null,
+  RESIZE_PRESET: null as ResizePreset | null,
   INSERT_FORMAT: 'auto' as const,
+  INSERT_TEMPLATE: '',
   ALT_SOURCE: 'filename' as const,
   ALT_LITERAL: 'image',
+  SELECT_ALT: false,
   MAX_FILE_SIZE_MB: 10,
   NOTIFICATION_LEVEL: 'all' as const,
   TERMINAL_REGISTER_SHORTCUT: true,
   TERMINAL_TARGET: 'terminal' as const,
   TERMINAL_DELIVERY: 'auto' as const,
+  TERMINAL_SAVE_DIRECTORY: '',
 } as const;
 
 /**
- * File name pattern tokens
+ * A variable in a save directory or a file name: `${yyyy}`
  */
-export const PATTERN_TOKENS = {
-  YEAR: '${yyyy}',
-  MONTH: '${MM}',
-  DAY: '${dd}',
-  HOUR: '${HH}',
-  MINUTE: '${mm}',
-  SECOND: '${ss}',
-  SEQUENCE: /\$\{seq(\d+)\}/,
-} as const;
+export const VARIABLE = /\$\{([^{}]*)\}/g;
 
 /**
- * Valid pattern tokens (for validation)
+ * Variables for the time of the paste
  */
-export const VALID_PATTERN_TOKENS = [
-  '${yyyy}',
-  '${MM}',
-  '${dd}',
-  '${HH}',
-  '${mm}',
-  '${ss}',
-  // seq tokens are validated with regex
+export const TIME_VARIABLES = ['yyyy', 'MM', 'dd', 'HH', 'mm', 'ss'] as const;
+
+/**
+ * Variables for the name of the document that is pasted into
+ */
+export const DOCUMENT_VARIABLES = [
+  'documentBaseName',
+  'documentFileName',
+  'documentExtName',
 ] as const;
+
+/**
+ * Variables that only a save directory can have
+ */
+export const FOLDER_VARIABLES = ['documentRelativeDirName'] as const;
+
+/**
+ * The number in a file name, and how many digits it has: `${seq3}`
+ */
+export const SEQUENCE_TOKEN = /\$\{seq(\d+)\}/;
 
 /**
  * Limits
@@ -107,12 +131,14 @@ export const VALID_RESIZE_MODES = ['off', 'fit'] as const;
 /**
  * Resize preset configurations
  */
-export const RESIZE_PRESETS = {
-  'ai-optimized': {
-    maxWidth: 1200,
-    maxHeight: 1200,
-  },
-} as const;
+export const RESIZE_PRESETS: Readonly<
+  Record<ResizePreset, { readonly maxWidth: number; readonly maxHeight: number }>
+> = {
+  'ai-optimized': { maxWidth: 1200, maxHeight: 1200 },
+  compact: { maxWidth: 1200, maxHeight: 1200 },
+  standard: { maxWidth: 1568, maxHeight: 1568 },
+  detail: { maxWidth: 2576, maxHeight: 2576 },
+};
 
 /**
  * Timeouts (in milliseconds)

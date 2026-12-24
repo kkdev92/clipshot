@@ -10,12 +10,14 @@
 import * as vscode from 'vscode';
 import type {
   ExtensionConfig,
+  ImageDimensions,
   ImageFile,
   Logger,
   NoImageAction,
   PasteDestination,
   PasteResult,
   PasteSurface,
+  PasteTrace,
   ProcessedImage,
 } from '../core/types';
 import {
@@ -26,7 +28,13 @@ import {
 } from '../core/errors';
 import { MARKETPLACE_ID, RESIZE_PRESETS, VSCODE_COMMANDS } from '../core/constants';
 import { getClipboardManager } from '../clipboard/clipboard-manager';
-import { fileUriOf, formatReference } from '../document/insert-text';
+import {
+  needsDimensions,
+  referTo,
+  savedFileOf,
+  type Insertion,
+  type MeasuredImage,
+} from '../document/insert-text';
 import { findClipboardImages, type ClipboardImage } from '../editor/clipboard-images';
 import {
   canPasteThroughEditor,
@@ -34,16 +42,31 @@ import {
   type Handover,
   type PastedText,
 } from '../editor/paste-provider';
-import { toImageFile } from '../image/image-file';
-import { ImageProcessor, type ImageProcessorOptions } from '../image/image-processor';
-import { isPasted, toTerminalLine, toTerminalPaste } from '../terminal/delivery';
+import { pathInside, toImageFile } from '../image/image-file';
+import {
+  ImageProcessor,
+  measureImage,
+  type ImageProcessorOptions,
+} from '../image/image-processor';
+import { folderFor } from '../image/save-folder';
+import { isPasted, pathInShell, toTerminalLine, toTerminalPaste } from '../terminal/delivery';
 
 /** Runs work that takes a moment, and shows meanwhile that it is running. */
 export type ProgressRunner = <T>(message: string, work: () => Promise<T>) => Promise<T>;
 
+/** Reads the settings that hold for a document. */
+export type ConfigReader = (document: vscode.TextDocument) => ExtensionConfig;
+
 export interface PasteOptions {
-  /** What to do in an editor when there is no image (default: paste) */
+  /**
+   * The settings for the document that VS Code pastes into, which need not be
+   * the one of the active editor (default: the ones given)
+   */
+  readonly configFor?: ConfigReader;
+  /** What to do when there is no image (default: paste) */
   readonly whenNoImage?: NoImageAction;
+  /** The terminal that is pasted into (default: the active one) */
+  readonly terminal?: vscode.Terminal | undefined;
   /** How to show that a clipboard tool is running (default: not at all) */
   readonly withProgress?: ProgressRunner;
 }
@@ -66,6 +89,7 @@ function isOnRemoteMachine(): boolean {
 /** One press of the shortcut, with what had the focus when it was pressed. */
 interface PasteRequest {
   readonly config: ExtensionConfig;
+  readonly configFor: ConfigReader;
   readonly logger: Logger;
   readonly surface: PasteSurface;
   readonly whenNoImage: NoImageAction;
@@ -75,11 +99,27 @@ interface PasteRequest {
 }
 
 /** The images of one paste, and the text that refers to them. */
-interface PastedImages {
+interface PastedImages extends Insertion {
   readonly saved: readonly ProcessedImage[];
   readonly linked: readonly ImageFile[];
   readonly failures: readonly unknown[];
-  readonly text: string;
+}
+
+/** Where in a document a text goes. */
+type Target = Pick<PasteTrace, 'document' | 'replaced'>;
+
+function targetIn(document: vscode.TextDocument, ranges: readonly vscode.Range[]): Target {
+  return {
+    document: document.uri,
+    replaced: [...ranges]
+      .sort((one, other) => one.start.compareTo(other.start))
+      .map((range) => document.getText(range)),
+  };
+}
+
+/** The images of a paste that VS Code runs, and where it puts their text. */
+interface AnsweredPaste extends PastedImages {
+  readonly target: Target;
 }
 
 /**
@@ -94,11 +134,34 @@ function resolveImageOptions(config: ExtensionConfig): ImageProcessorOptions {
     format: config.output.format,
     jpegQuality: config.output.jpegQuality,
     webpQuality: config.output.webpQuality,
+    webpLossless: config.output.webpLossless,
+    pngPalette: config.output.pngPalette,
     maxFileSizeMB: config.limits.maxFileSizeMB,
     resizeMode: config.resize.mode,
     maxWidth: size.maxWidth,
     maxHeight: size.maxHeight,
   };
+}
+
+/** The size of an image that is saved, or null when it cannot be told. */
+async function dimensionsOf({ uri, dimensions }: MeasuredImage): Promise<ImageDimensions | null> {
+  if (dimensions) {
+    return dimensions;
+  }
+  try {
+    return await measureImage(Buffer.from(await vscode.workspace.fs.readFile(uri)));
+  } catch {
+    return null;
+  }
+}
+
+/** The text with its other lines indented like the first, as a paste of VS Code does it. */
+function indentLike(document: vscode.TextDocument, { start }: vscode.Range, text: string): string {
+  if (!text.includes('\n')) {
+    return text;
+  }
+  const [indentation = ''] = /^\s*/.exec(document.lineAt(start.line).text) ?? [];
+  return text.replace(/\n(?!\n|$)/g, `\n${indentation.slice(0, start.character)}`);
 }
 
 /**
@@ -107,7 +170,7 @@ function resolveImageOptions(config: ExtensionConfig): ImageProcessorOptions {
 export class PasteHandler {
   private isProcessing = false;
   /** The last paste into an editor, which VS Code can still be late with. */
-  private editorPaste: EditorPaste<PastedImages> | undefined;
+  private editorPaste: EditorPaste<AnsweredPaste> | undefined;
 
   /**
    * Handle paste command
@@ -130,7 +193,7 @@ export class PasteHandler {
     // Prevent concurrent processing
     if (this.isProcessing) {
       logger.debug('Paste already in progress, skipping');
-      return { success: false, error: 'Paste already in progress' };
+      return { success: false, error: vscode.l10n.t('Paste already in progress') };
     }
 
     this.isProcessing = true;
@@ -138,6 +201,7 @@ export class PasteHandler {
     try {
       return await this.executePaste({
         config,
+        configFor: options.configFor ?? ((): ExtensionConfig => config),
         logger,
         surface,
         whenNoImage: options.whenNoImage ?? 'paste',
@@ -149,18 +213,14 @@ export class PasteHandler {
         editor: surface === 'editor' ? vscode.window.activeTextEditor : undefined,
         // Taken now as well: by the time the image is saved the user may have
         // moved to another terminal.
-        terminal: surface === 'terminal' ? vscode.window.activeTerminal : undefined,
+        terminal:
+          surface === 'terminal' ? (options.terminal ?? vscode.window.activeTerminal) : undefined,
       });
     } catch (error) {
-      const message = getUserErrorMessage(error);
-      // The message is what the user will be shown; the error itself carries
-      // the stack, which the framework's logger takes as its own argument.
-      logger.error(message, error, { context: 'paste' });
-
-      return {
-        success: false,
-        error: message,
-      };
+      // The log is in English, so that it can go into a report as it is; what
+      // the user is shown is in the language of VS Code.
+      logger.error('Paste failed', error);
+      return { success: false, error: getUserErrorMessage(error) };
     } finally {
       this.isProcessing = false;
     }
@@ -174,7 +234,7 @@ export class PasteHandler {
     // and a keybinding of the user's own still get here.
     if (!config.enabled) {
       logger.debug('Extension is disabled');
-      return this.pasteWithoutImage(request, 'Extension disabled');
+      return this.pasteWithoutImage(request, vscode.l10n.t('Extension disabled'));
     }
 
     if (surface === 'editor' && canPasteThroughEditor(request.editor?.document)) {
@@ -184,9 +244,9 @@ export class PasteHandler {
     // Outside a document the shortcut is, or stands in for, the ordinary paste,
     // and text that comes with a picture, such as cells of a spreadsheet, is
     // text. It is also known at once, where asking for an image starts a program.
-    if (await this.hasText(logger)) {
+    if (request.whenNoImage !== 'tell' && (await this.hasText(logger))) {
       logger.debug('Text in clipboard, leaving the paste to VS Code');
-      return this.pasteWithoutImage(request, 'Text in clipboard');
+      return this.pasteWithoutImage(request, vscode.l10n.t('Text in clipboard'));
     }
     return this.pasteWithTool(request);
   }
@@ -199,7 +259,7 @@ export class PasteHandler {
   private async pasteInEditor(request: PasteRequest): Promise<PasteResult> {
     const { logger } = request;
     const started = Date.now();
-    const paste = new EditorPaste<PastedImages>(
+    const paste = new EditorPaste<AnsweredPaste>(
       (handover) => this.answerPaste(handover, request),
       logger
     );
@@ -212,7 +272,7 @@ export class PasteHandler {
         durationMs: Date.now() - started,
       });
       if (outcome === undefined) {
-        if (!(await this.hasText(logger))) {
+        if (request.whenNoImage === 'tell' || !(await this.hasText(logger))) {
           return await this.pasteWithTool(request, paste);
         }
         outcome = await paste.waitForText();
@@ -221,8 +281,7 @@ export class PasteHandler {
       if (outcome === undefined || outcome.kind === 'nothing') {
         // What follows is an ordinary paste
         paste.dispose();
-        logger.debug('No image in clipboard, falling back to standard paste');
-        return await this.pasteWithoutImage(request, 'No image in clipboard');
+        return await this.pasteWithoutImage(request);
       }
       return await this.finishEditorPaste(outcome, logger);
     } finally {
@@ -231,37 +290,40 @@ export class PasteHandler {
   }
 
   private async finishEditorPaste(
-    { kind, document, answer }: PastedText<PastedImages>,
+    { kind, document, answer }: PastedText<AnsweredPaste>,
     logger: Logger
   ): Promise<PasteResult> {
     if (kind === 'inserted') {
-      return this.succeed(answer, 'editor');
+      return this.succeed(answer, 'editor', answer.target);
     }
     // Typing or moving the cursor ends a paste of VS Code. The image is saved,
     // and its reference goes where the cursor is now.
     const editor = [vscode.window.activeTextEditor, ...vscode.window.visibleTextEditors].find(
       (candidate) => candidate?.document === document
     );
-    const isInserted = await this.insertText(answer.text, editor);
-    return this.succeed(
-      answer,
-      isInserted ? 'editor' : await this.copyToClipboard(answer.text, logger)
-    );
+    const target = await this.insertText(answer, editor);
+    return target === undefined
+      ? this.succeed(answer, await this.copyToClipboard(answer.text, logger))
+      : this.succeed(answer, 'editor', target);
   }
 
   /** Saves the images VS Code hands over, and answers with the text for them. */
   private async answerPaste(
-    { document, clipboard }: Handover,
+    { document, ranges, clipboard }: Handover,
     request: PasteRequest
-  ): Promise<PastedImages | undefined> {
+  ): Promise<AnsweredPaste | undefined> {
+    // Before anything else: the text can move while the images are saved
+    const target = targetIn(document, ranges);
     const images = await findClipboardImages(clipboard);
     if (images.length === 0) {
       return undefined;
     }
 
-    const { config, logger } = request;
-    const folder = this.getWorkspaceFolder(document);
-    const files: ImageFile[] = [];
+    const { logger } = request;
+    const config = request.configFor(document);
+    const folder = folderFor({ document });
+    const date = new Date();
+    const files: MeasuredImage[] = [];
     const saved: ProcessedImage[] = [];
     const linked: ImageFile[] = [];
     const failures: unknown[] = [];
@@ -269,14 +331,14 @@ export class PasteHandler {
     for (const image of images) {
       // A copy of a file that is in the workspace already would only be one
       // file more to keep up to date
-      if (image.uri !== undefined && vscode.workspace.getWorkspaceFolder(image.uri) !== undefined) {
+      if (image.uri !== undefined && this.isAtHand(image.uri, folder)) {
         const file = toImageFile(image.uri, folder);
         linked.push(file);
         files.push(file);
         continue;
       }
       try {
-        const file = await this.saveImage(image, folder, request);
+        const file = await this.saveImage(image, folder, document, config, logger, date);
         saved.push(file);
         files.push(file);
       } catch (error) {
@@ -290,23 +352,53 @@ export class PasteHandler {
     if (files.length === 0) {
       throw failures[0];
     }
-    const text = files.map((file) => formatReference(file, config.insert, document)).join('\n');
-    return { saved, linked, failures, text };
+    const insertion = await this.refer(files, config, document, ranges);
+    return { saved, linked, failures, ...insertion, target };
+  }
+
+  /** The text for images in a document, or for a terminal or a panel without one. */
+  private async refer(
+    images: readonly MeasuredImage[],
+    { insert }: ExtensionConfig,
+    document: vscode.TextDocument | undefined,
+    ranges: readonly vscode.Range[]
+  ): Promise<Insertion> {
+    const measured = needsDimensions(insert)
+      ? await Promise.all(
+          images.map(async (image) => ({ ...image, dimensions: await dimensionsOf(image) }))
+        )
+      : images;
+    return referTo(measured, insert, {
+      document,
+      range: ranges.length === 1 ? ranges[0] : undefined,
+    });
   }
 
   private async saveImage(
     image: ClipboardImage,
     folder: vscode.Uri | undefined,
-    { config, logger }: PasteRequest
+    document: vscode.TextDocument,
+    config: ExtensionConfig,
+    logger: Logger,
+    date: Date
   ): Promise<ProcessedImage> {
     if (folder === undefined) {
-      throw new NoWorkspaceError();
+      throw new NoWorkspaceError(true);
     }
     const processor = new ImageProcessor(folder, logger);
-    return this.processAndSave(processor, await image.read(), config, logger, {
-      ...resolveImageOptions(config),
-      isFile: image.uri !== undefined,
-    });
+    return this.processAndSave(
+      processor,
+      await image.read(),
+      config.saveDirectory,
+      config,
+      logger,
+      {
+        ...resolveImageOptions(config),
+        isFile: image.uri !== undefined,
+        document: savedFileOf(document),
+        date,
+      }
+    );
   }
 
   /**
@@ -317,58 +409,70 @@ export class PasteHandler {
    */
   private pasteWithTool(
     request: PasteRequest,
-    paste?: EditorPaste<PastedImages>
+    paste?: EditorPaste<AnsweredPaste>
   ): Promise<PasteResult> {
-    return request.withProgress('Reading clipboard...', () => this.pasteFromTool(request, paste));
+    return request.withProgress(vscode.l10n.t('Reading clipboard...'), () =>
+      this.pasteFromTool(request, paste)
+    );
   }
 
   private async pasteFromTool(
     request: PasteRequest,
-    paste: EditorPaste<PastedImages> | undefined
+    paste: EditorPaste<AnsweredPaste> | undefined
   ): Promise<PasteResult> {
     const { config, logger, editor, surface } = request;
-    const options = resolveImageOptions(config);
-    const folder = this.getWorkspaceFolder(editor?.document);
+    const options: ImageProcessorOptions = {
+      ...resolveImageOptions(config),
+      document: savedFileOf(editor?.document),
+    };
+    const folder = folderFor({ document: editor?.document, terminal: request.terminal });
     const processor = folder === undefined ? undefined : new ImageProcessor(folder, logger);
     // Loads while the clipboard tool runs
     processor?.prepare(options);
 
     const reading = this.readWithTool(logger);
-    const pasted = await paste?.giveWayTo(reading);
-    if (pasted !== undefined) {
-      return this.finishEditorPaste(pasted, logger);
+    const outcome = await paste?.giveWayTo(reading);
+    if (outcome !== undefined) {
+      return this.finishEditorPaste(outcome, logger);
     }
     const buffer = await reading;
     if (buffer === undefined) {
       paste?.dispose();
-      logger.debug('No image in clipboard, falling back to standard paste');
-      return this.pasteWithoutImage(request, 'No image in clipboard');
+      return this.pasteWithoutImage(request);
     }
-    if (processor === undefined) {
-      throw new NoWorkspaceError();
+    if (folder === undefined || processor === undefined) {
+      throw new NoWorkspaceError(editor !== undefined);
     }
-    const image = await this.processAndSave(processor, buffer, config, logger, options);
+    const directory =
+      (surface === 'terminal' ? config.terminal.saveDirectory : null) ?? config.saveDirectory;
+    const image = await this.processAndSave(processor, buffer, directory, config, logger, options);
 
     // On the terminal surface there is no language to read, so `auto` resolves
     // to the bare path a shell can use — and a Markdown file sitting behind the
     // terminal no longer decides the format.
-    const text = formatReference(image, config.insert, editor?.document);
-    const destination =
-      surface === 'terminal'
-        ? this.sendToTerminal(image, text, request)
-        : (await this.insertText(text, editor))
-          ? 'editor'
-          : undefined;
-
-    return this.succeed(
-      {
-        saved: [image],
-        linked: [],
-        failures: [],
-        text: destination === 'terminal-paste' ? image.absolutePath : text,
-      },
-      destination ?? (await this.copyToClipboard(text, logger))
+    const insertion = await this.refer(
+      [image],
+      config,
+      editor?.document,
+      editor?.selections ?? []
     );
+    const { text } = insertion;
+    const pasted: PastedImages = { saved: [image], linked: [], failures: [], text };
+    if (surface === 'terminal') {
+      const destination = this.sendToTerminal(image, folder, text, request);
+      if (destination !== undefined) {
+        return this.succeed(
+          destination === 'terminal-paste' ? { ...pasted, text: image.absolutePath } : pasted,
+          destination
+        );
+      }
+    } else {
+      const target = await this.insertText(insertion, editor);
+      if (target !== undefined) {
+        return this.succeed(pasted, 'editor', target);
+      }
+    }
+    return this.succeed(pasted, await this.copyToClipboard(text, logger));
   }
 
   /** @returns undefined when there is no image on the clipboard */
@@ -388,8 +492,9 @@ export class PasteHandler {
       throw isOnRemoteMachine()
         ? new ClipboardError(
             error instanceof Error ? error.message : String(error),
-            'ClipShot runs on the remote machine here, and your clipboard is not there. ' +
-              'Paste into an editor, or install ClipShot on your own computer as well'
+            vscode.l10n.t(
+              'ClipShot runs on the remote machine here, and your clipboard is not there. Paste into an editor, or install ClipShot on your own computer as well'
+            )
           )
         : error;
     } finally {
@@ -406,6 +511,7 @@ export class PasteHandler {
   private async processAndSave(
     processor: ImageProcessor,
     buffer: Buffer,
+    saveDirectory: string,
     config: ExtensionConfig,
     logger: Logger,
     options: ImageProcessorOptions
@@ -413,7 +519,7 @@ export class PasteHandler {
     const started = Date.now();
     const image = await processor.processAndSave(
       buffer,
-      config.saveDirectory,
+      saveDirectory,
       config.fileName.pattern,
       options
     );
@@ -424,7 +530,11 @@ export class PasteHandler {
     return image;
   }
 
-  private succeed(images: PastedImages, destination: PasteDestination): PasteResult {
+  private succeed(
+    images: PastedImages,
+    destination: PasteDestination,
+    target?: Target
+  ): PasteResult {
     const [failure] = images.failures;
     return {
       success: true,
@@ -435,6 +545,10 @@ export class PasteHandler {
       ...(failure !== undefined && {
         skipped: { count: images.failures.length, reason: getUserErrorMessage(failure) },
       }),
+      ...(target !== undefined &&
+        images.saved.length > 0 && {
+          trace: { ...target, text: images.text, saved: images.saved },
+        }),
     };
   }
 
@@ -452,20 +566,12 @@ export class PasteHandler {
     }
   }
 
-  /**
-   * Get the workspace folder that an image goes into
-   *
-   * In a multi-root workspace, the folder that holds the document being
-   * pasted into: an image saved in the first folder is not where a path
-   * relative to another one can reach. A terminal paste, or a document in no
-   * folder, takes the first.
-   */
-  private getWorkspaceFolder(document: vscode.TextDocument | undefined): vscode.Uri | undefined {
-    const folder =
-      document === undefined
-        ? undefined
-        : vscode.workspace.getWorkspaceFolder(fileUriOf(document));
-    return (folder ?? vscode.workspace.workspaceFolders?.[0])?.uri;
+  /** Whether a file is in the workspace, or in the folder that stands in for it. */
+  private isAtHand(file: vscode.Uri, folder: vscode.Uri | undefined): boolean {
+    return (
+      vscode.workspace.getWorkspaceFolder(file) !== undefined ||
+      (folder !== undefined && pathInside(folder, file) !== undefined)
+    );
   }
 
   /**
@@ -477,6 +583,7 @@ export class PasteHandler {
    */
   private sendToTerminal(
     image: ImageFile,
+    folder: vscode.Uri,
     text: string,
     { config, logger, terminal }: PasteRequest
   ): PasteDestination | undefined {
@@ -499,9 +606,11 @@ export class PasteHandler {
     // `false` is `shouldExecute`: no newline is appended, so the path is there
     // and nothing runs until the user says so.
     const isPaste = isPasted(config, terminal);
+    // A path in another format is asked for, and stays the way it is asked for
+    const line = text === image.relativePath ? pathInShell(image, folder, terminal) : text;
     try {
       terminal.sendText(
-        isPaste ? toTerminalPaste(image.absolutePath) : toTerminalLine(text),
+        isPaste ? toTerminalPaste(image.absolutePath) : toTerminalLine(line),
         false
       );
     } catch (error) {
@@ -533,32 +642,39 @@ export class PasteHandler {
 
   /**
    * Insert text at cursor position(s)
+   *
+   * @returns where that was, or undefined when the text is not in the document
    */
   private async insertText(
-    text: string,
+    { text, snippet }: Insertion,
     editor?: vscode.TextEditor
-  ): Promise<boolean> {
+  ): Promise<Target | undefined> {
     if (!editor) {
-      return false;
+      return undefined;
     }
 
     try {
       const { version } = editor.document;
-      const success = await editor.edit((editBuilder) => {
-        // Insert at all cursor positions
-        for (const selection of editor.selections) {
-          if (selection.isEmpty) {
-            editBuilder.insert(selection.active, text);
-          } else {
-            editBuilder.replace(selection, text);
-          }
-        }
-      });
+      const target = targetIn(editor.document, editor.selections);
+      const success =
+        snippet !== undefined
+          ? await editor.insertSnippet(snippet, editor.selections)
+          : await editor.edit((editBuilder) => {
+              // Insert at all cursor positions
+              for (const selection of editor.selections) {
+                const indented = indentLike(editor.document, selection, text);
+                if (selection.isEmpty) {
+                  editBuilder.insert(selection.active, indented);
+                } else {
+                  editBuilder.replace(selection, indented);
+                }
+              }
+            });
 
       // A read-only editor reports success as well, and stays as it was
-      return success && editor.document.version !== version;
+      return success && editor.document.version !== version ? target : undefined;
     } catch {
-      return false;
+      return undefined;
     }
   }
 
@@ -567,8 +683,15 @@ export class PasteHandler {
    */
   private async pasteWithoutImage(
     { surface, whenNoImage, logger }: PasteRequest,
-    reason: string
+    reason?: string
   ): Promise<PasteResult> {
+    const nothing = { success: false, error: reason ?? vscode.l10n.t('No image in clipboard') };
+    if (whenNoImage === 'tell') {
+      return nothing;
+    }
+    if (reason === undefined) {
+      logger.debug('No image in clipboard, falling back to standard paste');
+    }
     if (surface === 'editor' && whenNoImage === 'preview') {
       try {
         await vscode.commands.executeCommand(VSCODE_COMMANDS.MARKDOWN_PREVIEW);
@@ -588,7 +711,7 @@ export class PasteHandler {
       );
       return { success: true };
     } catch {
-      return { success: false, error: reason };
+      return nothing;
     }
   }
 

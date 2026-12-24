@@ -4,8 +4,9 @@
  */
 
 import * as path from 'path';
-import { PATTERN_TOKENS, LIMITS, DEFAULTS } from '../core/constants';
+import { SEQUENCE_TOKEN, LIMITS, DEFAULTS } from '../core/constants';
 import { sanitizeFileName, truncateUtf8 } from '../security/sanitizer';
+import { fillIn, timeVariables, type Variables } from './variables';
 
 /**
  * A file name with `_<n>` before its extension
@@ -134,18 +135,19 @@ export class PathGenerator {
    * @param extension - The file extension (without dot)
    * @param date - Optional date for timestamps (defaults to now)
    * @param sequenceDigits - Width of `${seq3}` (`clipshot.fileName.sequenceDigits`)
+   * @param document - The variables for the document that is pasted into
    * @returns The file name for each attempt, starting at 0
    */
   generateFileNames(
     pattern: string,
     extension: string,
     date?: Date,
-    sequenceDigits: number = DEFAULTS.SEQUENCE_DIGITS
+    sequenceDigits: number = DEFAULTS.SEQUENCE_DIGITS,
+    document: Variables = {}
   ): (attempt: number) => string {
     const now = date ?? new Date();
 
-    // Replace date/time tokens
-    const timed = this.replaceTimeTokens(pattern, now);
+    const timed = fillIn(pattern, { ...document, ...timeVariables(now) });
 
     // Sanitize, then add the extension
     const normalizedExt = extension.startsWith('.') ? extension : `.${extension}`;
@@ -170,19 +172,6 @@ export class PathGenerator {
   }
 
   /**
-   * Replace date/time tokens in pattern, wherever they are in it
-   */
-  private replaceTimeTokens(pattern: string, date: Date): string {
-    return pattern
-      .replaceAll(PATTERN_TOKENS.YEAR, date.getFullYear().toString())
-      .replaceAll(PATTERN_TOKENS.MONTH, this.padZero(date.getMonth() + 1, 2))
-      .replaceAll(PATTERN_TOKENS.DAY, this.padZero(date.getDate(), 2))
-      .replaceAll(PATTERN_TOKENS.HOUR, this.padZero(date.getHours(), 2))
-      .replaceAll(PATTERN_TOKENS.MINUTE, this.padZero(date.getMinutes(), 2))
-      .replaceAll(PATTERN_TOKENS.SECOND, this.padZero(date.getSeconds(), 2));
-  }
-
-  /**
    * Read the sequence token in a pattern
    *
    * @returns The number this save starts from, and the pattern with a given
@@ -193,7 +182,7 @@ export class PathGenerator {
     date: Date,
     sequenceDigits: number
   ): { start: number; withNumber: (n: number) => string } | null {
-    if (!PATTERN_TOKENS.SEQUENCE.test(pattern)) {
+    if (!SEQUENCE_TOKEN.test(pattern)) {
       return null;
     }
 
@@ -207,7 +196,7 @@ export class PathGenerator {
       start: seqNum,
       // Format with leading zeros and replace the tokens
       withNumber: (n) =>
-        pattern.replace(new RegExp(PATTERN_TOKENS.SEQUENCE, 'g'), (_token, digits: string) =>
+        pattern.replace(new RegExp(SEQUENCE_TOKEN, 'g'), (_token, digits: string) =>
           this.padZero(n, this.sequenceWidth(digits, sequenceDigits))
         ),
     };

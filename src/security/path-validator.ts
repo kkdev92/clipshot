@@ -5,6 +5,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import * as vscode from 'vscode';
 import { PathValidationError } from '../core/errors';
 import { getPlatform } from './sanitizer';
 
@@ -40,7 +41,7 @@ export async function validatePathInsideWorkspace(
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new PathValidationError(
         `Path '${targetPath}' is outside workspace`,
-        'Path is outside the workspace'
+        vscode.l10n.t('Path is outside the workspace')
       );
     }
 
@@ -50,8 +51,7 @@ export async function validatePathInsideWorkspace(
       throw error;
     }
     throw new PathValidationError(
-      `Failed to validate path: ${error instanceof Error ? error.message : String(error)}`,
-      'Invalid path'
+      `Failed to validate path: ${error instanceof Error ? error.message : String(error)}`
     );
   }
 }

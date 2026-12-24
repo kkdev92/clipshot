@@ -11,6 +11,7 @@ import * as vscode from 'vscode';
 import { ATOMIC_WRITE_SUFFIX } from '../core/constants';
 import { FileOperationError, PathValidationError } from '../core/errors';
 import { MAX_NAME_ATTEMPTS } from './file-writer';
+import { isLink, stepsTo } from './folder-steps';
 
 /**
  * Write data to a new file, never replacing one that exists
@@ -69,7 +70,7 @@ export async function writeRemoteFile(
   } catch (error) {
     throw new FileOperationError(
       `Failed to write file: ${error instanceof Error ? error.message : String(error)}`,
-      'Failed to save image file'
+      vscode.l10n.t('Failed to save image file')
     );
   } finally {
     if (isTemporary) {
@@ -100,41 +101,34 @@ async function listNames(directory: vscode.Uri): Promise<ReadonlySet<string>> {
  * folder itself can be one: that is what the user opened.
  */
 async function prepareDirectory(folder: vscode.Uri, directory: vscode.Uri): Promise<void> {
-  const relative = path.posix.relative(folder.path, directory.path);
-  const names = relative.split('/').filter((name) => name !== '');
-  if (names[0] === '..') {
+  const steps = await stepsTo(folder, directory);
+  if (steps === undefined) {
     throw new PathValidationError(
       `Path '${directory.path}' is outside workspace`,
-      'Path is outside the workspace'
+      vscode.l10n.t('Path is outside the workspace')
     );
   }
 
-  const { fs } = vscode.workspace;
-  const steps = names.map((_name, index) => names.slice(0, index + 1).join('/'));
-  const types = await Promise.all(
-    steps.map((step) =>
-      Promise.resolve(fs.stat(vscode.Uri.joinPath(folder, step))).then(
-        ({ type }) => type,
-        // Not there, or not readable: creating it says which
-        () => undefined
-      )
-    )
-  );
-  const link = steps.find((_step, index) => ((types[index] ?? 0) & vscode.FileType.SymbolicLink) !== 0);
+  const link = steps.find(isLink);
   if (link !== undefined) {
     throw new PathValidationError(
-      `'${link}' is a symbolic link`,
-      `"${link}" is a symbolic link, and nothing is saved through one in a remote window`
+      `'${link.path}' is a symbolic link`,
+      vscode.l10n.t(
+        '"{0}" is a symbolic link, and nothing is saved through one in a remote window',
+        link.path
+      )
     );
   }
 
-  if (types.at(-1) === undefined) {
+  const last = steps.at(-1);
+  if (last !== undefined && last.type === undefined) {
     try {
-      await fs.createDirectory(directory);
+      // When it is there but not readable, this says so
+      await vscode.workspace.fs.createDirectory(directory);
     } catch (error) {
       throw new FileOperationError(
-        `Failed to create '${relative}': ${error instanceof Error ? error.message : String(error)}`,
-        'Failed to create the folder for the image'
+        `Failed to create '${last.path}': ${error instanceof Error ? error.message : String(error)}`,
+        vscode.l10n.t('Failed to create the folder for the image')
       );
     }
   }

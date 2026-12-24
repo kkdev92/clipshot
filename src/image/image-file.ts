@@ -11,6 +11,9 @@ import * as path from 'path';
 import type * as vscode from 'vscode';
 import type { ImageFile } from '../core/types';
 
+/** Where a file can be read from and saved to: this machine, or the remote one. */
+export const FILE_SCHEMES: ReadonlySet<string> = new Set(['file', 'vscode-remote']);
+
 /**
  * What a paste needs to know about an image file
  *
@@ -62,6 +65,16 @@ export function relativePath(folder: vscode.Uri, file: vscode.Uri): string | und
   const rules = rulesFor(file);
   const way = rules.relative(nativePath(folder), nativePath(file));
   return rules.isAbsolute(way) ? undefined : way.split(rules.sep).join('/');
+}
+
+/**
+ * The way from a folder to something in it
+ *
+ * @returns undefined when it is somewhere else
+ */
+export function pathInside(folder: vscode.Uri, file: vscode.Uri): string | undefined {
+  const way = relativePath(folder, file);
+  return way === '..' || way?.startsWith('../') === true ? undefined : way;
 }
 
 /** A relative path that also reads as one where a bare name would not. */

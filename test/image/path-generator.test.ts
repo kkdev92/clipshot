@@ -125,6 +125,19 @@ describe('PathGenerator', () => {
       expect([names(0), names(1)]).toEqual(['image_002.png', 'image_003.png']);
     });
 
+    it('should put in the names of the document', () => {
+      const names = generator.generateFileNames(
+        '${documentBaseName}_${seq3}',
+        'png',
+        date,
+        undefined,
+        { documentBaseName: 'my guide' }
+      );
+
+      expect(names(0)).toBe('my guide_001.png');
+      expect(names(1)).toBe('my guide_002.png');
+    });
+
     it('should add _1, _2 before the extension when the pattern has no sequence', () => {
       const names = generator.generateFileNames('screenshot_${yyyy}${MM}${dd}', 'png', date);
 

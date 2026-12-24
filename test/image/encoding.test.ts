@@ -12,6 +12,8 @@ import { createMockLogger } from '@kkdev92/vscode-ext-kit/testing';
 import { ImageProcessor, type ImageProcessorOptions } from '../../src/image/image-processor';
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { isFastCompressedPng } from '../../src/image/png';
+import { LIMITS } from '../../src/core/constants';
+import { FileSizeLimitError } from '../../src/core/errors';
 import type { ProcessedImage } from '../../src/core/types';
 import { fileUri } from '../helpers/uri';
 
@@ -24,6 +26,11 @@ const DEFAULTS: ImageProcessorOptions = {
   maxWidth: null,
   maxHeight: null,
 };
+
+/** Every pixel another color, which nothing compresses. */
+function noise(width: number, height: number): Sharp {
+  return sharp(randomBytes(width * height * 3), { raw: { width, height, channels: 3 } });
+}
 
 /** Tiles in a few colors, which compress well when somebody takes the time. */
 function tiles(width: number, height: number): Sharp {
@@ -107,6 +114,33 @@ describe('Encoding an image', () => {
       expect((await save(image)).bytes).toEqual(image);
     });
 
+    it('gives a PNG 256 colors at most, on request', async () => {
+      const image = await noise(64, 64).png().toBuffer();
+
+      const { bytes, format } = await save(image, { pngPalette: true });
+
+      expect(format).toBe('png');
+      expect(bytes.length).toBeLessThan(image.length / 2);
+      expect((await sharp(bytes).metadata()).isPalette).toBe(true);
+    });
+
+    it('keeps the colors when fewer of them make the file no smaller', async () => {
+      const image = await tiles(4, 4).png().toBuffer();
+
+      expect((await save(image, { pngPalette: true })).bytes).toEqual(image);
+    });
+
+    it('keeps every pixel of a WebP image, on request', async () => {
+      const image = await noise(64, 64).png().toBuffer();
+      const pixels = await sharp(image).raw().toBuffer();
+
+      const lossless = await save(image, { format: 'webp', webpLossless: true });
+      const lossy = await save(image, { format: 'webp' });
+
+      expect(await sharp(lossless.bytes).raw().toBuffer()).toEqual(pixels);
+      expect(await sharp(lossy.bytes).raw().toBuffer()).not.toEqual(pixels);
+    });
+
     it('converts a JPEG image to the format of the settings', async () => {
       const image = await tiles(40, 20).jpeg().toBuffer();
 
@@ -144,6 +178,12 @@ describe('Encoding an image', () => {
       const image = await tiles(400, 300).png({ compressionLevel: 1 }).toBuffer();
 
       expect((await save(image, { isFile: true })).bytes).toEqual(image);
+    });
+
+    it('leaves the colors of a PNG file alone', async () => {
+      const image = await noise(64, 64).png().toBuffer();
+
+      expect((await save(image, { isFile: true, pngPalette: true })).bytes).toEqual(image);
     });
 
     it('converts a TIFF file, which no browser shows', async () => {
@@ -184,10 +224,39 @@ describe('Encoding an image', () => {
     });
   });
 
+  describe('that is large', () => {
+    it('takes it when the file that is saved is within the limit', async () => {
+      const image = await noise(700, 700).png().toBuffer();
+      expect(image.length).toBeGreaterThan(1024 * 1024);
+
+      const { fileSize } = await save(image, {
+        maxFileSizeMB: 1,
+        resizeMode: 'fit',
+        maxWidth: 100,
+      });
+
+      expect(fileSize).toBeLessThan(1024 * 1024);
+    });
+
+    it('refuses it when that file is over the limit, and saves nothing', async () => {
+      const image = await noise(700, 700).png().toBuffer();
+
+      await expect(save(image, { maxFileSizeMB: 1 })).rejects.toThrow(FileSizeLimitError);
+      expect(await fs.readdir(root)).toEqual([]);
+    });
+
+    it('does not decode just anything to find that out', async () => {
+      const image = Buffer.alloc((LIMITS.MAX_FILE_SIZE_MB + 1) * 1024 * 1024);
+
+      await expect(save(image)).rejects.toThrow(FileSizeLimitError);
+    });
+  });
+
   describe('prepare', () => {
     it.each([
       ['nothing', {}, 0],
       ['a conversion', { format: 'webp' }, 1],
+      ['fewer colors', { pngPalette: true }, 1],
       ['a limit', { resizeMode: 'fit', maxWidth: 100 }, 1],
       ['limits that are turned off', { resizeMode: 'off', maxWidth: 100 }, 0],
     ] as const)('loads Sharp ahead of %s', (_name, options, times) => {
