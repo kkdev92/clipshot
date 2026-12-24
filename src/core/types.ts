@@ -13,6 +13,14 @@ export type Platform = 'win32' | 'darwin' | 'linux';
 export type ImageFormat = 'png' | 'jpeg' | 'webp';
 
 /**
+ * The format a saved image is in
+ *
+ * More than `ImageFormat`, because an image file that was copied keeps its own
+ * format where a browser can show it.
+ */
+export type SavedFormat = ImageFormat | 'gif' | 'svg' | 'avif' | 'bmp' | 'ico';
+
+/**
  * Insert text format
  */
 export type InsertFormat = 'auto' | 'path' | 'markdown' | 'html';
@@ -32,12 +40,26 @@ export type NotificationLevel = 'all' | 'errors' | 'none';
  *
  * VS Code has no runtime API for focus — `window.activeTextEditor` is "the
  * editor with focus, or the last one to change input", so it stays set while a
- * terminal has focus, and `window.activeTerminal` has the same "or most
- * recently had focus" wording. The only thing that knows is the keybinding's
- * `when` clause, so the answer arrives as a command argument rather than
- * being asked for. Anything other than an explicit `terminal` is `editor`.
+ * terminal or a chat panel has focus, and `window.activeTerminal` has the same
+ * "or most recently had focus" wording. The only thing that knows is the
+ * keybinding's `when` clause, so the answer arrives as a command argument
+ * rather than being asked for.
+ *
+ * `other` is everything that is neither: a webview, a tree, an input box.
+ * Nothing can be inserted there, so the path goes to the clipboard. A caller
+ * that names none of the three means the editor.
  */
-export type PasteSurface = 'editor' | 'terminal';
+export type PasteSurface = 'editor' | 'terminal' | 'other';
+
+/**
+ * What the shortcut does in an editor when there is no image to paste.
+ *
+ * `preview` is what `Ctrl+Shift+V` does in a Markdown document without
+ * ClipShot. It arrives from the keybinding for those documents, because only a
+ * press of that key stands for it: the same command from the Command Palette,
+ * or on another key, does not.
+ */
+export type NoImageAction = 'paste' | 'preview';
 
 /**
  * What `clipshot.terminal.target` does on the terminal surface.
@@ -49,9 +71,21 @@ export type PasteSurface = 'editor' | 'terminal';
 export type TerminalTarget = 'terminal' | 'clipboard';
 
 /**
- * Where the path actually ended up, for the notification to describe.
+ * How the path gets into the terminal.
+ *
+ * - `type`: the path from the workspace folder, as if it was typed
+ * - `paste`: the full path, marked as a paste. A command-line AI tool takes
+ *   that for the image itself and attaches it
+ * - `auto`: `paste` while such a tool runs in the terminal, else `type`
  */
-export type PasteDestination = 'editor' | 'terminal' | 'clipboard';
+export type TerminalDelivery = 'auto' | 'type' | 'paste';
+
+/**
+ * Where the path actually ended up, for the notification to describe.
+ *
+ * `terminal` is a path that was typed, `terminal-paste` one that was pasted.
+ */
+export type PasteDestination = 'editor' | 'terminal' | 'terminal-paste' | 'clipboard';
 
 /**
  * Resize mode
@@ -87,24 +121,28 @@ export interface ClipboardData {
   hasText: boolean;
   /** Image buffer if available */
   imageBuffer: Buffer | null;
-  /** Original image format if detectable */
-  format: ImageFormat | null;
 }
 
 /**
- * Result of image processing and saving
+ * An image file that a reference can point at
  */
-export interface ProcessedImage {
-  /** Absolute path to saved file */
+export interface ImageFile {
+  /** Absolute path of the file */
   absolutePath: string;
   /** Relative path from workspace root (./path/to/file.png format) */
   relativePath: string;
   /** File name with extension */
   fileName: string;
+}
+
+/**
+ * Result of image processing and saving
+ */
+export interface ProcessedImage extends ImageFile {
   /** File size in bytes */
   fileSize: number;
   /** Actual output format */
-  format: ImageFormat;
+  format: SavedFormat;
   /** Image dimensions if available */
   dimensions: ImageDimensions | null;
 }
@@ -153,6 +191,7 @@ export interface ExtensionConfig {
   terminal: {
     registerShortcut: boolean;
     target: TerminalTarget;
+    delivery: TerminalDelivery;
   };
 }
 
@@ -176,14 +215,29 @@ export interface ValidationResult {
 }
 
 /**
+ * Images a paste had to leave out
+ */
+export interface SkippedImages {
+  count: number;
+  /** Why the first of them was left out, for the user to read */
+  reason: string;
+}
+
+/**
  * Paste operation result
  */
 export interface PasteResult {
   success: boolean;
-  processedImage?: ProcessedImage;
+  /** The images that were saved. Absent when there was no image to paste. */
+  saved?: readonly ProcessedImage[];
+  /** Copied files that are in the workspace already, and are only referred to */
+  linked?: readonly ImageFile[];
+  /** The text for those images, as it was inserted, pasted or copied */
   insertedText?: string;
+  /** Copied files that could not be saved, when others could */
+  skipped?: SkippedImages;
   /**
-   * Where the path went. Absent when nothing was saved.
+   * Where the text went. Absent when there was no image to paste.
    *
    * A boolean `copiedToClipboard` used to carry this, which could not tell a
    * terminal apart from an editor — and the notification has something

@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+**In an editor, VS Code hands the image over, so a paste no longer waits for a
+clipboard tool. And with no image on the clipboard, the shortcut does what it
+does in VS Code.**
+
+**Breaking:** VS Code 1.147 or later is now required, up from 1.138. An image on
+the clipboard reaches an extension only in the middle of a paste, and 1.147 is
+the first version that lets an extension wait for the paste it asked for.
+Installations on an older VS Code keep 0.10.x and stop receiving updates.
+
+### Added
+
+- Image files can be pasted into an editor, one or several at once, after copying
+  them in the file manager or in VS Code's Explorer view. A file from outside the
+  workspace is saved as it is, in its own format. One that is in the workspace
+  already is not copied, and its path is inserted.
+- Command-line AI tools in the terminal can attach the image. They look for the
+  full path of one in what is pasted, and leave a path that is typed as text. So
+  while VS Code recognizes such a tool in the terminal, ClipShot pastes the full
+  path instead of typing the relative one. The new setting
+  `clipshot.terminal.delivery` settles it on one of the two.
+- ClipShot runs in the Agents window of VS Code, and saves into the folder of the
+  session that is open. VS Code did not start it there before.
+
+### Changed
+
+- **Breaking:** `engines.vscode` raised from `^1.138.0` to `^1.147.0`.
+- In an editor the image comes from VS Code's own paste. A clipboard tool, such as
+  PowerShell on Windows, is started only for a paste in the terminal or in another
+  place outside an editor, and only when there is no text on the clipboard.
+- With no image on the clipboard, `Ctrl+Shift+V` opens the preview of a Markdown
+  file, as it does without ClipShot. It used to paste the text. In the chat input
+  and on a selected notebook cell, the shortcut is VS Code's own again. And
+  `clipshot.enabled` gives it back everywhere when it is off.
+- When the clipboard holds a picture and text, as it does for cells copied from a
+  spreadsheet, a paste outside an editor takes the text.
+- A PNG that is saved as PNG is written as it came, apart from its metadata,
+  instead of being decoded and compressed a second time.
+- The status bar says that a clipboard tool is running. It used to be a
+  notification next to the one with the result.
+- Updated the bundled extension utilities.
+
+### Fixed
+
+- An image pasted while the search box, the commit message or a web view had the
+  focus was linked in the document behind it. Its path goes to the clipboard now,
+  as the README describes.
+- Several lines of text pasted into the terminal with the shortcut ran at once,
+  all but the last. They go through the terminal's own paste now, which can ask
+  first.
+- An image pasted into a read-only editor was saved, but its path was nowhere to be
+  found. It goes to the clipboard now.
+- A link pasted into a notebook below the workspace root did not resolve. It is
+  relative to the notebook now.
+- Text could not be pasted with the shortcut in a window without a folder.
+- A date or number token that is in `clipshot.fileName.pattern` twice is replaced
+  both times.
+- A `clipshot.output.webpQuality` outside 1 to 100 is clamped, like the other
+  numbers. It made every paste fail.
+- A photo that is resized or converted keeps the way up its metadata says it has.
+- The page on the Marketplace showed the examples of a reference with a web address in
+  front of the path. It shows them now as they are inserted.
+
 ## [0.10.3] - 2026-12-22
 
 **Nothing in the path of a saved image runs in the terminal before you press
@@ -25,7 +89,7 @@ document are unchanged.
   hold. A workspace you trusted could set `clipshot.saveDirectory` so that the line
   ran as soon as you pasted an image into the terminal. All control characters are
   taken out now.
-- A save directory written as a link, `[text](target)`, is shown as text in
+- A save directory written as a link, <code>[text]&#40;target)</code>, is shown as text in
   ClipShot's notifications. On Linux and macOS, where a folder can have such a
   name, VS Code drew it as a link, and one to a `command:` ran that command when
   you clicked it.
@@ -205,7 +269,7 @@ the `activeTextEditor` analysis that made the rest of it quick to find.
   never showed the "press `Ctrl+V`" hint it exists to show.
 - **`clipshot.insert.format: auto` no longer reads a hidden editor's file
   type.** With a Markdown file open behind the terminal, a terminal paste could
-  produce `![alt](path)`. In a terminal `auto` now means the bare path, which is
+  produce <code>![alt]&#40;path)</code>. In a terminal `auto` now means the bare path, which is
   what a shell can use. An explicit `markdown` or `html` is still honoured.
 
 ### Added
@@ -606,7 +670,7 @@ clipboard access, image processing and path safety were not touched.
 
 ### Added
 
-- Automatic insert-format detection: Markdown files receive `![alt](path)`,
+- Automatic insert-format detection: Markdown files receive <code>![alt]&#40;path)</code>,
   HTML files receive an `<img>` tag, and everything else receives the path.
 
 ## [0.1.0] - 2026-01-30
@@ -623,7 +687,8 @@ Initial release.
   (PNG/JPEG/WebP) and quality.
 - Path validation and sanitization to keep saved files inside the workspace.
 
-[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.10.3...HEAD
+[Unreleased]: https://github.com/kkdev92/clipshot/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/kkdev92/clipshot/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/kkdev92/clipshot/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/kkdev92/clipshot/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/kkdev92/clipshot/compare/v0.10.0...v0.10.1

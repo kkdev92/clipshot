@@ -24,6 +24,7 @@ vi.mock('../src/keyboard/paste-handler', () => ({
 import type * as vscodeTypes from 'vscode';
 import { COMMANDS, EXTENSION_NAME } from '../src/core/constants';
 import type { Logger, PasteResult } from '../src/core/types';
+import type { PasteOptions } from '../src/keyboard/paste-handler';
 
 let vscode: typeof import('vscode');
 let extension: typeof import('../src/extension');
@@ -272,7 +273,7 @@ describe('extension', () => {
   });
 
   describe('paste command', () => {
-    const processedImage = {
+    const image = {
       absolutePath: '/workspace/.clipshot/image_001.png',
       relativePath: './.clipshot/image_001.png',
       fileName: 'image_001.png',
@@ -282,7 +283,7 @@ describe('extension', () => {
     };
 
     it('reports the saved path when the image was inserted', async () => {
-      stubPasteResult({ success: true, processedImage });
+      stubPasteResult({ success: true, saved: [image] });
 
       await (await activateAndGetPasteCommand())();
 
@@ -293,7 +294,7 @@ describe('extension', () => {
     });
 
     it('tells the user to paste manually when the path went to the clipboard', async () => {
-      stubPasteResult({ success: true, processedImage, destination: 'clipboard' });
+      stubPasteResult({ success: true, saved: [image], destination: 'clipboard' });
 
       await (await activateAndGetPasteCommand())();
 
@@ -301,7 +302,7 @@ describe('extension', () => {
     });
 
     it('says so when the path was typed into the terminal', async () => {
-      stubPasteResult({ success: true, processedImage, destination: 'terminal' });
+      stubPasteResult({ success: true, saved: [image], destination: 'terminal' });
 
       await (await activateAndGetPasteCommand())();
 
@@ -315,12 +316,20 @@ describe('extension', () => {
     // handler the extension would go back to writing into a background editor,
     // and nothing else here would notice.
     it.each([
-      ['{ surface: terminal }', [{ surface: 'terminal' }], 'terminal'],
-      ['no arguments (Command Palette)', [], 'editor'],
-      ['an argument it does not understand', [{ surface: 'sidebar' }], 'editor'],
-      ['a non-object argument', ['terminal'], 'editor'],
-    ])('passes the surface through for %s', async (_label, args, expected) => {
-      const handlePaste = vi.fn().mockResolvedValue({ success: true, processedImage });
+      ['{ surface: terminal }', [{ surface: 'terminal' }], 'terminal', 'paste'],
+      ['{ surface: other }', [{ surface: 'other' }], 'other', 'paste'],
+      [
+        'a Markdown document',
+        [{ surface: 'editor', whenNoImage: 'preview' }],
+        'editor',
+        'preview',
+      ],
+      ['no arguments (Command Palette)', [], 'editor', 'paste'],
+      ['an argument it does not understand', [{ surface: 'sidebar' }], 'editor', 'paste'],
+      ['a non-object argument', ['terminal'], 'editor', 'paste'],
+      ['null', [null], 'editor', 'paste'],
+    ])('passes the surface through for %s', async (_label, args, surface, whenNoImage) => {
+      const handlePaste = vi.fn().mockResolvedValue({ success: true, saved: [image] });
       vi.mocked(pasteHandler.getPasteHandler).mockReturnValue({ handlePaste } as never);
 
       const command = (await activateAndGetPasteCommand()) as (
@@ -331,8 +340,45 @@ describe('extension', () => {
       expect(handlePaste).toHaveBeenCalledWith(
         expect.anything(),
         expect.anything(),
-        expected
+        surface,
+        expect.objectContaining({ whenNoImage })
       );
+    });
+
+    // A notification for a second of work covers a corner of the window, and
+    // the one with the result comes right after it.
+    it('shows in the status bar that a clipboard tool is running', async () => {
+      vi.mocked(pasteHandler.getPasteHandler).mockReturnValue({
+        handlePaste: vi.fn(
+          (_config: unknown, _logger: unknown, _surface: unknown, options: PasteOptions) =>
+            options.withProgress!('Reading clipboard...', () =>
+              Promise.resolve({ success: true, saved: [image] })
+            )
+        ),
+      } as never);
+
+      await (await activateAndGetPasteCommand())();
+
+      expect(vscode.window.withProgress).toHaveBeenCalledWith(
+        expect.objectContaining({ location: vscode.ProgressLocation.Window }),
+        expect.any(Function)
+      );
+      expect(notifiedMessages(vscode.window.showInformationMessage)).toHaveLength(1);
+    });
+
+    it('says which of several files could not be pasted, next to the ones that were', async () => {
+      stubPasteResult({
+        success: true,
+        saved: [image],
+        skipped: { count: 1, reason: 'Image is too large (12.0MB)' },
+      });
+
+      await (await activateAndGetPasteCommand())();
+
+      expect(notifiedMessages(vscode.window.showInformationMessage)).toHaveLength(1);
+      expect(notifiedMessages(vscode.window.showWarningMessage)).toEqual([
+        expect.stringContaining('1 not pasted: Image is too large (12.0MB)'),
+      ]);
     });
 
     it.each(['editor', 'terminal', 'clipboard'] as const)(
@@ -341,7 +387,7 @@ describe('extension', () => {
         const written = '[here](command:workbench.action.quickOpen)';
         stubPasteResult({
           success: true,
-          processedImage: { ...processedImage, relativePath: `./${written}/image_001.png` },
+          saved: [{ ...image, relativePath: `./${written}/image_001.png` }],
           destination,
         });
 
@@ -383,7 +429,7 @@ describe('extension', () => {
       expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
     });
 
-    it('stays silent on success without a processed image', async () => {
+    it('stays silent on success without an image', async () => {
       stubPasteResult({ success: true });
 
       await (await activateAndGetPasteCommand())();
@@ -400,7 +446,7 @@ describe('extension', () => {
       //
       // A notification that never settles stands in for that: the command has
       // to come back anyway.
-      stubPasteResult({ success: true, processedImage });
+      stubPasteResult({ success: true, saved: [image] });
       vi.mocked(vscode.window.showInformationMessage).mockReturnValue(
         new Promise(() => undefined) as never
       );
@@ -417,8 +463,7 @@ describe('extension', () => {
 
     it('does not leave a failed notification as an unhandled rejection', async () => {
       // Not awaiting is only half of it. A floating rejection takes the whole
-      // run down with a non-zero exit while every test still reports as passed,
-      // so the `catch` inside `announce` is load-bearing and gets its own test.
+      // run down with a non-zero exit while every test still reports as passed.
       stubPasteResult({ success: false, error: 'No image in clipboard' });
       vi.mocked(vscode.window.showErrorMessage).mockRejectedValue(new Error('notification gone'));
 

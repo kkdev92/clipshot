@@ -2,7 +2,7 @@
   "name": "clipshot",
   "displayName": "ClipShot",
   "description": "Paste clipboard images with automatic file saving - perfect for AI chat and documentation",
-  "version": "0.10.3",
+  "version": "0.11.0",
   "publisher": "kkdev92",
   "author": {
     "name": "kkdev92",
@@ -19,7 +19,7 @@
   },
   "engines": {
     "node": ">=22.12.0",
-    "vscode": "^1.138.0"
+    "vscode": "^1.147.0"
   },
   "categories": [
     "AI",
@@ -57,13 +57,36 @@
       {
         "command": "clipshot.pasteImage",
         "key": "ctrl+shift+v",
-        "mac": "cmd+shift+v"
+        "mac": "cmd+shift+v",
+        "when": "config.clipshot.enabled && !editorTextFocus && !terminalFocus && !chatInputHasFocus && (!notebookEditorFocused || inputFocus) && activeCustomEditorId != 'vscode.markdown.preview.editor'",
+        "args": {
+          "surface": "other"
+        }
       },
       {
         "command": "clipshot.pasteImage",
         "key": "ctrl+shift+v",
         "mac": "cmd+shift+v",
-        "when": "terminalFocus",
+        "when": "config.clipshot.enabled && editorTextFocus",
+        "args": {
+          "surface": "editor"
+        }
+      },
+      {
+        "command": "clipshot.pasteImage",
+        "key": "ctrl+shift+v",
+        "mac": "cmd+shift+v",
+        "when": "config.clipshot.enabled && editorTextFocus && !notebookEditorFocused && resourceLangId =~ /^(markdown|prompt|instructions|chatagent|skill)$/",
+        "args": {
+          "surface": "editor",
+          "whenNoImage": "preview"
+        }
+      },
+      {
+        "command": "clipshot.pasteImage",
+        "key": "ctrl+shift+v",
+        "mac": "cmd+shift+v",
+        "when": "config.clipshot.enabled && terminalFocus",
         "args": {
           "surface": "terminal"
         }
@@ -75,7 +98,7 @@
         "clipshot.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable or disable the extension"
+          "description": "Enable or disable the extension. While it is off, the shortcut does what it does in VS Code without ClipShot."
         },
         "clipshot.logLevel": {
           "type": "string",
@@ -115,7 +138,7 @@
             "jpeg",
             "webp"
           ],
-          "description": "Output image format"
+          "description": "Format an image is saved in. A copied image file keeps its own format while this is png, the default."
         },
         "clipshot.output.jpegQuality": {
           "type": "integer",
@@ -241,10 +264,25 @@
             "clipboard"
           ],
           "enumDescriptions": [
-            "Type the path into the focused terminal. No newline is sent, so nothing runs until you press Enter.",
+            "Put the path into the focused terminal. No newline is sent, so nothing runs until you press Enter.",
             "Copy the path to the clipboard and say so, for pasting with Ctrl+V."
           ],
-          "description": "Where the path goes when Ctrl+Shift+V is pressed with the integrated terminal focused. The default types it into the terminal; switch to 'clipboard' if you would rather ClipShot did not write into whatever is running there."
+          "description": "Where the path goes when Ctrl+Shift+V is pressed with the integrated terminal focused. The default puts it into the terminal; switch to 'clipboard' if you would rather ClipShot did not write into whatever is running there."
+        },
+        "clipshot.terminal.delivery": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "type",
+            "paste"
+          ],
+          "enumDescriptions": [
+            "Paste the full path while a command-line AI tool that VS Code recognizes is running in the terminal, and type the path otherwise.",
+            "Always type the path, relative to the workspace folder, as a shell needs it.",
+            "Always paste the full path. A command-line AI tool attaches the image it names."
+          ],
+          "description": "How the path gets into the terminal. Command-line AI tools attach an image when its full path is pasted, and leave a path that is typed as text. Used only while clipshot.terminal.target is 'terminal' and clipshot.insert.format is 'auto' or 'path'."
         }
       }
     }
@@ -253,6 +291,9 @@
     "untrustedWorkspaces": {
       "supported": false,
       "description": "This extension requires a trusted workspace to save images"
+    },
+    "agentsWindow": {
+      "supported": true
     }
   },
   "scripts": {
@@ -269,7 +310,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:unit": "vitest run test/image test/clipboard test/security test/config test/keyboard test/core test/terminal",
+    "test:unit": "vitest run test/image test/clipboard test/security test/config test/keyboard test/core test/terminal test/document test/editor",
     "test:integration": "vitest run test/integration/",
     "test:platform": "vitest run test/clipboard/providers/",
     "test:e2e": "npm run bundle && npm run compile:e2e && node ./test/e2e/out/runTests.js",
@@ -280,10 +321,10 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@kkdev92/vscode-ext-kit": "^7.2.0",
+    "@kkdev92/vscode-ext-kit": "^7.8.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.20.7",
-    "@types/vscode": "~1.138.0",
+    "@types/vscode": "~1.146.0",
     "@vitest/coverage-v8": "^5.1.2",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",

@@ -48,6 +48,7 @@ export const DEFAULTS = {
   NOTIFICATION_LEVEL: 'all' as const,
   TERMINAL_REGISTER_SHORTCUT: true,
   TERMINAL_TARGET: 'terminal' as const,
+  TERMINAL_DELIVERY: 'auto' as const,
 } as const;
 
 /**
@@ -118,6 +119,20 @@ export const TIMEOUTS = {
 } as const;
 
 /**
+ * Commands of VS Code that the shortcut hands over to
+ */
+export const VSCODE_COMMANDS = {
+  /** Paste, whatever has the focus */
+  PASTE: 'editor.action.clipboardPasteAction',
+  /** Paste with one kind of edit, into the editor that has the cursor */
+  PASTE_AS: 'editor.action.pasteAs',
+  /** Paste into the terminal, asking first when the text has several lines */
+  TERMINAL_PASTE: 'workbench.action.terminal.paste',
+  /** What Ctrl+Shift+V does in a Markdown document without ClipShot */
+  MARKDOWN_PREVIEW: 'markdown.togglePreview',
+} as const;
+
+/**
  * PNG file signature (magic bytes)
  */
 export const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -140,18 +155,6 @@ export const WINDOWS_RESERVED_NAMES = [
  * Dangerous characters for shell commands (cross-platform)
  */
 export const DANGEROUS_SHELL_CHARS = /[`'"$;|&<>(){}[\]!#%^*~?\\]/;
-
-/**
- * Invalid path characters (Windows)
- */
-// eslint-disable-next-line no-control-regex
-export const INVALID_PATH_CHARS_WINDOWS = /[<>:"|?*\x00-\x1f]/;
-
-/**
- * Invalid path characters (Unix)
- */
-// eslint-disable-next-line no-control-regex
-export const INVALID_PATH_CHARS_UNIX = /[\x00]/;
 
 /**
  * Temporary file prefix

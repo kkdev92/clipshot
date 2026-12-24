@@ -12,7 +12,6 @@ import {
   validateResizePreset,
   validateConfiguration,
   sanitizeConfiguration,
-  getConfigurationWarnings,
 } from '../../src/config/validators';
 
 describe('validators', () => {
@@ -281,6 +280,14 @@ describe('validators', () => {
           output: { jpegQuality: 150 },
         });
         expect(result.output?.jpegQuality).toBe(100);
+      });
+
+      it.each([
+        [0, 1],
+        [150, 100],
+        [75, 75],
+      ])('should clamp webpQuality %d to %d', (webpQuality, expected) => {
+        expect(sanitizeConfiguration({ output: { webpQuality } }).output?.webpQuality).toBe(expected);
       });
 
       it('should clamp maxFileSizeMB to minimum', () => {
@@ -668,72 +675,6 @@ describe('validators', () => {
       const result = validateWebpQuality(80.5);
       expect(result.valid).toBe(false);
       expect(result.errors.some((e) => e.includes('integer'))).toBe(true);
-    });
-  });
-
-  describe('getConfigurationWarnings', () => {
-    it('should warn when resize dimensions are set but mode is off', () => {
-      const warnings = getConfigurationWarnings({
-        resize: {
-          mode: 'off',
-          maxWidth: 1200,
-          maxHeight: 1200,
-          preset: null,
-        },
-      });
-      expect(warnings.length).toBe(1);
-      expect(warnings[0]).toContain('ignored');
-      expect(warnings[0]).toContain('off');
-    });
-
-    it('should warn when preset overrides manual dimensions', () => {
-      const warnings = getConfigurationWarnings({
-        resize: {
-          mode: 'fit',
-          maxWidth: 800,
-          maxHeight: 600,
-          preset: 'ai-optimized',
-        },
-      });
-      expect(warnings.length).toBe(1);
-      expect(warnings[0]).toContain('overrides');
-      expect(warnings[0]).toContain('ai-optimized');
-    });
-
-    it('should not warn when mode is fit with dimensions and no preset', () => {
-      const warnings = getConfigurationWarnings({
-        resize: {
-          mode: 'fit',
-          maxWidth: 800,
-          maxHeight: 600,
-          preset: null,
-        },
-      });
-      expect(warnings.length).toBe(0);
-    });
-
-    it('should not warn when mode is off with null dimensions', () => {
-      const warnings = getConfigurationWarnings({
-        resize: {
-          mode: 'off',
-          maxWidth: null,
-          maxHeight: null,
-          preset: null,
-        },
-      });
-      expect(warnings.length).toBe(0);
-    });
-
-    it('should not warn when preset is set but no manual dimensions', () => {
-      const warnings = getConfigurationWarnings({
-        resize: {
-          mode: 'fit',
-          maxWidth: null,
-          maxHeight: null,
-          preset: 'ai-optimized',
-        },
-      });
-      expect(warnings.length).toBe(0);
     });
   });
 });

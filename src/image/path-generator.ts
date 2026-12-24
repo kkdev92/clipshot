@@ -176,45 +176,32 @@ export class PathGenerator {
   }
 
   /**
-   * Replace date/time tokens in pattern
+   * Replace date/time tokens in pattern, wherever they are in it
    */
   private replaceTimeTokens(pattern: string, date: Date): string {
     return pattern
-      .replace(PATTERN_TOKENS.YEAR, date.getFullYear().toString())
-      .replace(PATTERN_TOKENS.MONTH, this.padZero(date.getMonth() + 1, 2))
-      .replace(PATTERN_TOKENS.DAY, this.padZero(date.getDate(), 2))
-      .replace(PATTERN_TOKENS.HOUR, this.padZero(date.getHours(), 2))
-      .replace(PATTERN_TOKENS.MINUTE, this.padZero(date.getMinutes(), 2))
-      .replace(PATTERN_TOKENS.SECOND, this.padZero(date.getSeconds(), 2));
+      .replaceAll(PATTERN_TOKENS.YEAR, date.getFullYear().toString())
+      .replaceAll(PATTERN_TOKENS.MONTH, this.padZero(date.getMonth() + 1, 2))
+      .replaceAll(PATTERN_TOKENS.DAY, this.padZero(date.getDate(), 2))
+      .replaceAll(PATTERN_TOKENS.HOUR, this.padZero(date.getHours(), 2))
+      .replaceAll(PATTERN_TOKENS.MINUTE, this.padZero(date.getMinutes(), 2))
+      .replaceAll(PATTERN_TOKENS.SECOND, this.padZero(date.getSeconds(), 2));
   }
 
   /**
    * Read the sequence token in a pattern
    *
    * @returns The number this save starts from, and the pattern with a given
-   *   number in place of the token; null when the pattern has no token
+   *   number in place of every such token; null when the pattern has none
    */
   private readSequenceToken(
     pattern: string,
     date: Date,
     sequenceDigits: number
   ): { start: number; withNumber: (n: number) => string } | null {
-    const match = pattern.match(PATTERN_TOKENS.SEQUENCE);
-    if (!match) {
+    if (!PATTERN_TOKENS.SEQUENCE.test(pattern)) {
       return null;
     }
-
-    // Get digit count from pattern. `${seq3}` is the token the settings
-    // document, and its width is `clipshot.fileName.sequenceDigits`; a token
-    // that names another width keeps it.
-    const digitCountStr = match[1];
-    let digitCount = digitCountStr ? parseInt(digitCountStr, 10) : 3;
-    if (digitCount === 3) {
-      digitCount = sequenceDigits;
-    }
-
-    // Clamp to valid range
-    digitCount = Math.max(LIMITS.MIN_SEQUENCE_DIGITS, Math.min(LIMITS.MAX_SEQUENCE_DIGITS, digitCount));
 
     // Generate sequence key based on timestamp (per-second uniqueness)
     const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}-${date.getMinutes()}-${date.getSeconds()}`;
@@ -224,9 +211,25 @@ export class PathGenerator {
 
     return {
       start: seqNum,
-      // Format with leading zeros and replace the token
-      withNumber: (n) => pattern.replace(PATTERN_TOKENS.SEQUENCE, this.padZero(n, digitCount)),
+      // Format with leading zeros and replace the tokens
+      withNumber: (n) =>
+        pattern.replace(new RegExp(PATTERN_TOKENS.SEQUENCE, 'g'), (_token, digits: string) =>
+          this.padZero(n, this.sequenceWidth(digits, sequenceDigits))
+        ),
     };
+  }
+
+  /**
+   * How many digits a sequence token gets
+   *
+   * `${seq3}` is the token the settings document, and its width is
+   * `clipshot.fileName.sequenceDigits`; a token that names another width keeps
+   * it.
+   */
+  private sequenceWidth(digits: string, sequenceDigits: number): number {
+    const named = parseInt(digits, 10);
+    const width = named === 3 ? sequenceDigits : named;
+    return Math.max(LIMITS.MIN_SEQUENCE_DIGITS, Math.min(LIMITS.MAX_SEQUENCE_DIGITS, width));
   }
 
   /**
@@ -286,17 +289,4 @@ export class PathGenerator {
  */
 export function clearSequenceCache(): void {
   sequenceCache.clear();
-}
-
-/**
- * Get the current sequence cache size
- *
- * Returns the number of active entries in the sequence number cache.
- * Useful for monitoring and testing cache behavior.
- *
- * @returns Number of cached sequence entries
- * @internal Exported for testing and diagnostics
- */
-export function getSequenceCacheSize(): number {
-  return sequenceCache.size;
 }

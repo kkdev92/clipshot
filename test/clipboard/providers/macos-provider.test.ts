@@ -69,7 +69,6 @@ describe('MacOSClipboardProvider', () => {
       expect(result).toHaveProperty('hasImage');
       expect(result).toHaveProperty('hasText');
       expect(result).toHaveProperty('imageBuffer');
-      expect(result).toHaveProperty('format');
 
       expect(typeof result.hasImage).toBe('boolean');
       expect(typeof result.hasText).toBe('boolean');

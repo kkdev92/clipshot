@@ -22,7 +22,6 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       exclude: [
         'src/**/*.d.ts',
-        'src/**/index.ts',
         'src/core/types.ts',
         // Platform-specific providers depend on external tools (PowerShell, xclip, osascript)
         // that cannot be tested without mocking entire child_process module

@@ -456,6 +456,16 @@ export function sanitizeConfiguration(config: DeepPartial<ExtensionConfig>): Dee
     };
   }
 
+  if (sanitized.output?.webpQuality !== undefined) {
+    sanitized.output = {
+      ...sanitized.output,
+      webpQuality: Math.max(
+        LIMITS.MIN_WEBP_QUALITY,
+        Math.min(LIMITS.MAX_WEBP_QUALITY, sanitized.output.webpQuality)
+      ),
+    };
+  }
+
   if (sanitized.limits?.maxFileSizeMB !== undefined) {
     sanitized.limits = {
       ...sanitized.limits,
@@ -488,45 +498,4 @@ export function sanitizeConfiguration(config: DeepPartial<ExtensionConfig>): Dee
   }
 
   return sanitized;
-}
-
-/**
- * Get configuration warnings (non-blocking issues)
- *
- * Returns warnings for configuration combinations that are valid but may be
- * confusing or have unexpected behavior:
- * - Resize dimensions set when mode is 'off' (dimensions are ignored)
- * - Preset set when manual dimensions are also set (preset overrides)
- *
- * @param config - The configuration object
- * @returns Array of warning messages
- */
-export function getConfigurationWarnings(config: DeepPartial<ExtensionConfig>): string[] {
-  const warnings: string[] = [];
-
-  // Warn if resize dimensions are set but mode is 'off'
-  if (config.resize?.mode === 'off') {
-    if (config.resize.maxWidth !== null || config.resize.maxHeight !== null) {
-      warnings.push(
-        'resize.maxWidth and resize.maxHeight are ignored when resize.mode is "off"'
-      );
-    }
-  }
-
-  // Warn if preset is set and will override manual dimensions
-  if (config.resize?.preset !== null && config.resize?.preset !== undefined) {
-    if (config.resize.maxWidth !== null || config.resize.maxHeight !== null) {
-      // Check if preset exists in RESIZE_PRESETS
-      const presetKey = config.resize.preset;
-      if (presetKey in RESIZE_PRESETS) {
-        const preset = RESIZE_PRESETS[presetKey as keyof typeof RESIZE_PRESETS];
-        warnings.push(
-          `Preset "${presetKey}" overrides resize.maxWidth/maxHeight ` +
-          `(using ${preset.maxWidth}x${preset.maxHeight})`
-        );
-      }
-    }
-  }
-
-  return warnings;
 }

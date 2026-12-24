@@ -164,7 +164,6 @@ export class LinuxClipboardProvider extends BaseClipboardProvider {
           hasImage: false,
           hasText,
           imageBuffer: null,
-          format: null,
         };
       }
 
@@ -175,7 +174,6 @@ export class LinuxClipboardProvider extends BaseClipboardProvider {
           hasImage: false,
           hasText,
           imageBuffer: null,
-          format: null,
         };
       }
 
@@ -183,7 +181,6 @@ export class LinuxClipboardProvider extends BaseClipboardProvider {
         hasImage: true,
         hasText,
         imageBuffer: buffer,
-        format: this.detectImageFormat(buffer),
       };
     } catch (error) {
       throw new ClipboardError(

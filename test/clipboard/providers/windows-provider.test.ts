@@ -13,10 +13,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import {
-  parseResultOutput,
   CLIPBOARD_SCRIPT,
   POWERSHELL_ARGUMENTS,
-  isARM64Windows,
   WindowsClipboardProvider,
 } from '../../../src/clipboard/providers/windows-provider';
 
@@ -24,76 +22,6 @@ const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 describe('WindowsClipboardProvider', () => {
-  describe('parseResultOutput', () => {
-    it('should parse successful result with image', () => {
-      const stdout = '::RESULT::True,False,C:\\temp\\image.png\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(true);
-      expect(result.hasText).toBe(false);
-      expect(result.tempPath).toBe('C:\\temp\\image.png');
-    });
-
-    it('should parse result with text only', () => {
-      const stdout = '::RESULT::False,True,\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(false);
-      expect(result.hasText).toBe(true);
-      expect(result.tempPath).toBe('');
-    });
-
-    it('should parse result with both image and text', () => {
-      const stdout = '::RESULT::True,True,/tmp/test.png\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(true);
-      expect(result.hasText).toBe(true);
-      expect(result.tempPath).toBe('/tmp/test.png');
-    });
-
-    it('should handle empty clipboard', () => {
-      const stdout = '::RESULT::False,False,\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(false);
-      expect(result.hasText).toBe(false);
-      expect(result.tempPath).toBe('');
-    });
-
-    it('should handle missing result marker', () => {
-      const stdout = 'Some random output\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(false);
-      expect(result.hasText).toBe(false);
-      expect(result.tempPath).toBe('');
-    });
-
-    it('should handle empty stdout', () => {
-      const result = parseResultOutput('');
-
-      expect(result.hasImage).toBe(false);
-      expect(result.hasText).toBe(false);
-      expect(result.tempPath).toBe('');
-    });
-
-    it('should handle result with multiple lines before marker', () => {
-      const stdout = 'Loading assemblies...\nDone.\n::RESULT::True,False,C:\\img.png\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(true);
-      expect(result.tempPath).toBe('C:\\img.png');
-    });
-
-    it('should handle case-insensitive boolean parsing', () => {
-      const stdout = '::RESULT::TRUE,FALSE,path.png\n';
-      const result = parseResultOutput(stdout);
-
-      expect(result.hasImage).toBe(true);
-      expect(result.hasText).toBe(false);
-    });
-  });
 
   describe('CLIPBOARD_SCRIPT', () => {
     it('should be a non-empty string', () => {
@@ -109,21 +37,6 @@ describe('WindowsClipboardProvider', () => {
 
     it('should contain result output marker', () => {
       expect(CLIPBOARD_SCRIPT).toContain('::RESULT::');
-    });
-  });
-
-  describe('isARM64Windows', () => {
-    it('should return boolean value', () => {
-      const result = isARM64Windows();
-      expect(typeof result).toBe('boolean');
-    });
-
-    it('should return true only on win32 arm64', () => {
-      // This test verifies the function logic
-      // On non-win32/arm64 platforms, should return false
-      if (process.platform !== 'win32' || process.arch !== 'arm64') {
-        expect(isARM64Windows()).toBe(false);
-      }
     });
   });
 

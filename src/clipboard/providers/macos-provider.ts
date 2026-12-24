@@ -168,7 +168,6 @@ export class MacOSClipboardProvider extends BaseClipboardProvider {
           // by the paste flow, so don't pay another spawn for it
           hasText: false,
           imageBuffer: fastBuffer,
-          format: this.detectImageFormat(fastBuffer),
         };
       }
 
@@ -193,7 +192,6 @@ export class MacOSClipboardProvider extends BaseClipboardProvider {
           hasImage: false,
           hasText,
           imageBuffer: null,
-          format: null,
         };
       }
 
@@ -203,7 +201,6 @@ export class MacOSClipboardProvider extends BaseClipboardProvider {
           hasImage: false,
           hasText,
           imageBuffer: null,
-          format: null,
         };
       }
 
@@ -211,7 +208,6 @@ export class MacOSClipboardProvider extends BaseClipboardProvider {
         hasImage: true,
         hasText,
         imageBuffer: buffer,
-        format: this.detectImageFormat(buffer),
       };
     } catch (error) {
       await this.cleanup();

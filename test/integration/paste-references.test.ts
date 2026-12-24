@@ -22,26 +22,12 @@ import { DEFAULTS } from '../../src/core/constants';
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { PasteHandler } from '../../src/keyboard/paste-handler';
 import { getClipboardManager } from '../../src/clipboard/clipboard-manager';
+import { createDocument, installEditorPaste } from '../helpers/editor-paste';
+import { defaultConfig, fileUri, openWorkspace } from '../helpers/workspace';
 
 vi.mock('../../src/clipboard/clipboard-manager', () => ({
   getClipboardManager: vi.fn(),
 }));
-
-/** The settings as a user who changed nothing has them. */
-function defaultConfig(): ExtensionConfig {
-  return {
-    enabled: true,
-    logLevel: 'info',
-    saveDirectory: DEFAULTS.SAVE_DIRECTORY,
-    fileName: { pattern: DEFAULTS.FILE_NAME_PATTERN, sequenceDigits: DEFAULTS.SEQUENCE_DIGITS },
-    output: { format: 'png', jpegQuality: 80, webpQuality: 80 },
-    resize: { mode: 'off', maxWidth: null, maxHeight: null, preset: null },
-    insert: { format: 'auto', altSource: 'filename', altLiteral: 'image' },
-    limits: { maxFileSizeMB: 10 },
-    notifications: { level: 'all' },
-    terminal: { registerShortcut: true, target: 'terminal' },
-  };
-}
 
 /** Every `<img>` in an HTML fragment, as its attributes. */
 function imagesIn(html: string): Record<string, string>[] {
@@ -71,40 +57,34 @@ function resolveFrom(documentPath: string, src: string): string {
   return fileURLToPath(new URL(src, pathToFileURL(documentPath)));
 }
 
-describe('Paste references', () => {
+// The two ways an image gets into an editor: VS Code hands it over, or a
+// clipboard tool reads it and the text is inserted by the extension.
+describe.each(['VS Code', 'a clipboard tool'])('Paste references, with the image from %s', (route) => {
   let root: string;
   let config: ExtensionConfig;
-
-  /** Make `folders` the workspace, with getWorkspaceFolder answering for them. */
-  function openWorkspace(folders: string[]): void {
-    const entries = folders.map((folder, index) => ({
-      uri: vscode.Uri.file(folder),
-      name: path.basename(folder),
-      index,
-    }));
-    (vscode.workspace as { workspaceFolders?: unknown[] }).workspaceFolders = entries;
-    vi.mocked(vscode.workspace.getWorkspaceFolder).mockImplementation(
-      (uri) =>
-        entries.find((entry) => {
-          const relative = path.relative(entry.uri.fsPath, uri.fsPath);
-          return !relative.startsWith('..') && !path.isAbsolute(relative);
-        }) as never
-    );
-  }
+  let picture: Buffer;
 
   /** Paste into a document at `documentPath`, and return what was inserted. */
   async function pasteInto(documentPath: string, languageId: string): Promise<string> {
-    const inserted: string[] = [];
+    const document = createDocument(fileUri(documentPath), languageId);
+    const log = await installEditorPaste({
+      content: { files: [{ mimeType: 'image/png', data: picture }] },
+      document: route === 'VS Code' ? document : undefined,
+    });
+    const inserted = log.inserted;
     (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = {
-      document: { languageId, uri: vscode.Uri.file(documentPath), isUntitled: false },
+      document,
       selections: [{ isEmpty: true, active: { line: 0, character: 0 } }],
       edit: vi.fn((build: (builder: { insert: (at: unknown, text: string) => void }) => void) => {
         build({ insert: (_at, text) => inserted.push(text) });
+        (document as { version: number }).version += 1;
         return Promise.resolve(true);
       }),
     };
 
     const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+
+    expect(getClipboardManager).toHaveBeenCalledTimes(route === 'VS Code' ? 0 : 1);
 
     expect(result.success).toBe(true);
     expect(result.destination).toBe('editor');
@@ -124,11 +104,11 @@ describe('Paste references', () => {
     clearSequenceCache();
     root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'clipshot-references-'));
     config = defaultConfig();
-    const image = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ff0000' } })
+    picture = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ff0000' } })
       .png()
       .toBuffer();
     vi.mocked(getClipboardManager).mockReturnValue({
-      getImageData: vi.fn().mockResolvedValue({ hasImage: true, hasText: false, imageBuffer: image, format: 'png' }),
+      getImageData: vi.fn().mockResolvedValue({ hasImage: true, hasText: false, imageBuffer: picture }),
       cleanup: vi.fn().mockResolvedValue(undefined),
     } as never);
     openWorkspace([root]);

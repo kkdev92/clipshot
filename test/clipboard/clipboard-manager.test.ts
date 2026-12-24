@@ -22,7 +22,6 @@ class MockClipboardProvider implements IClipboardProvider {
       hasImage: this.imageAvailable,
       hasText: false,
       imageBuffer: this.imageBuffer,
-      format: this.imageBuffer ? 'png' : null,
     };
   }
 

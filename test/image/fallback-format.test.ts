@@ -83,12 +83,12 @@ describe('Saving without Sharp', () => {
 
   it('refuses an image it could only save after converting it, and writes nothing', async () => {
     // A bitmap header: an image the clipboard tools do not produce, but one
-    // the processor accepts as input
+    // the processor accepts as input. Nobody who asked for a PNG wants it.
     const bitmap = Buffer.concat([Buffer.from('BM'), Buffer.alloc(62)]);
 
     await expect(
       new ImageProcessor(root).processAndSave(bitmap, '.clipshot', 'image_${seq3}', optionsFor('png'))
-    ).rejects.toThrow('neither PNG nor JPEG');
+    ).rejects.toThrow('the image is BMP');
 
     expect(await fs.readdir(root)).toEqual([]);
   });
