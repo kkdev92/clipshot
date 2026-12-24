@@ -13,6 +13,7 @@ import { ImageProcessor, type ImageProcessorOptions } from '../../src/image/imag
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { isFastCompressedPng } from '../../src/image/png';
 import type { ProcessedImage } from '../../src/core/types';
+import { fileUri } from '../helpers/uri';
 
 const DEFAULTS: ImageProcessorOptions = {
   format: 'png',
@@ -42,7 +43,7 @@ describe('Encoding an image', () => {
     image: Buffer,
     options: Partial<ImageProcessorOptions> = {}
   ): Promise<ProcessedImage & { bytes: Buffer }> {
-    const result = await new ImageProcessor(root, createMockLogger(vi)).processAndSave(
+    const result = await new ImageProcessor(fileUri(root), createMockLogger(vi)).processAndSave(
       image,
       '.clipshot',
       'image_${seq3}',
@@ -190,7 +191,7 @@ describe('Encoding an image', () => {
       ['a limit', { resizeMode: 'fit', maxWidth: 100 }, 1],
       ['limits that are turned off', { resizeMode: 'off', maxWidth: 100 }, 0],
     ] as const)('loads Sharp ahead of %s', (_name, options, times) => {
-      const processor = new ImageProcessor(root);
+      const processor = new ImageProcessor(fileUri(root));
       const load = vi.spyOn(processor, 'isSharpAvailable');
 
       processor.prepare({ ...DEFAULTS, ...options });

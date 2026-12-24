@@ -1,5 +1,5 @@
 /**
- * Safe path generation for image files
+ * Safe file names for images
  * Generates unique file names with timestamp and sequence numbers
  */
 
@@ -96,15 +96,9 @@ class SequenceCache {
 const sequenceCache = new SequenceCache();
 
 /**
- * Path generator for image files
+ * File name generator for images
  */
 export class PathGenerator {
-  private readonly workspaceRoot: string;
-
-  constructor(workspaceRoot: string) {
-    this.workspaceRoot = workspaceRoot;
-  }
-
   /**
    * Generate the file name a pattern gives
    *
@@ -237,45 +231,6 @@ export class PathGenerator {
    */
   private padZero(num: number, length: number): string {
     return num.toString().padStart(length, '0');
-  }
-
-  /**
-   * Generate full save path
-   *
-   * @param saveDirectory - Relative directory path
-   * @param fileName - File name (without path)
-   * @returns Full absolute path
-   */
-  generateSavePath(saveDirectory: string, fileName: string): string {
-    // Normalize the save directory
-    const normalizedDir = saveDirectory.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-
-    // Build the full path
-    return path.join(this.workspaceRoot, normalizedDir, fileName);
-  }
-
-  /**
-   * Generate relative path from workspace root
-   *
-   * @param absolutePath - Absolute file path
-   * @returns Relative path with ./ prefix
-   */
-  generateRelativePath(absolutePath: string): string {
-    const relative = path.relative(this.workspaceRoot, absolutePath);
-    const normalized = relative.replace(/\\/g, '/');
-
-    // Ensure it starts with ./
-    if (!normalized.startsWith('./') && !normalized.startsWith('../')) {
-      return './' + normalized;
-    }
-    return normalized;
-  }
-
-  /**
-   * Get the workspace root
-   */
-  getWorkspaceRoot(): string {
-    return this.workspaceRoot;
   }
 }
 

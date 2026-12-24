@@ -8,6 +8,11 @@
 export const EXTENSION_ID = 'clipshot';
 
 /**
+ * What VS Code knows the extension by
+ */
+export const MARKETPLACE_ID = `kkdev92.${EXTENSION_ID}`;
+
+/**
  * Extension display name
  */
 export const EXTENSION_NAME = 'ClipShot';

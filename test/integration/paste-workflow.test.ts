@@ -14,6 +14,7 @@ import { FileWriter } from '../../src/image/file-writer';
 import type { ClipboardData } from '../../src/core/types';
 import type { IClipboardProvider } from '../../src/clipboard/clipboard-provider';
 import { VALID_PNG_BUFFER } from '../helpers/image-fixtures';
+import { fileUri } from '../helpers/uri';
 
 /**
  * Mock clipboard provider for integration testing
@@ -82,7 +83,7 @@ describe('Paste Workflow Integration', () => {
 
     mockProvider = new MockClipboardProvider();
     clipboardManager = new ClipboardManager(mockProvider);
-    imageProcessor = new ImageProcessor(testDir);
+    imageProcessor = new ImageProcessor(fileUri(testDir));
   });
 
   afterEach(async () => {
@@ -387,7 +388,7 @@ describe('PathGenerator and FileWriter integration', () => {
   beforeEach(async () => {
     const tmpBase = await fs.realpath(os.tmpdir());
     testDir = await fs.mkdtemp(path.join(tmpBase, 'clipshot-pathwriter-'));
-    pathGenerator = new PathGenerator(testDir);
+    pathGenerator = new PathGenerator();
     fileWriter = new FileWriter(testDir);
   });
 
@@ -401,7 +402,7 @@ describe('PathGenerator and FileWriter integration', () => {
 
   it('should generate and write files correctly', async () => {
     const fileName = pathGenerator.generateFileName('test_${seq3}', 'png');
-    const savePath = pathGenerator.generateSavePath('.clipshot', fileName);
+    const savePath = path.join(testDir, '.clipshot', fileName);
 
     const result = await fileWriter.writeAtomic(savePath, VALID_PNG_BUFFER, {
       createDirs: true,
@@ -409,14 +410,11 @@ describe('PathGenerator and FileWriter integration', () => {
 
     expect(result.absolutePath).toBe(savePath);
     expect(result.fileSize).toBe(VALID_PNG_BUFFER.length);
-
-    const relativePath = pathGenerator.generateRelativePath(result.absolutePath);
-    expect(relativePath).toContain('.clipshot');
   });
 
   it('should handle special characters in paths', async () => {
     const fileName = pathGenerator.generateFileName('test-file_${seq3}', 'png');
-    const savePath = pathGenerator.generateSavePath('images', fileName);
+    const savePath = path.join(testDir, 'images', fileName);
 
     const result = await fileWriter.writeAtomic(savePath, VALID_PNG_BUFFER, {
       createDirs: true,

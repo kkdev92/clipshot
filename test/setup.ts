@@ -6,12 +6,13 @@
  * an extension host. It covers what ClipShot touches —
  * `window.activeTextEditor`, `workspace.workspaceFolders` and
  * `env.clipboard` included — so test files can assign to those directly
- * instead of composing their own mock. The exception is pasting into an
- * editor, which is added here.
+ * instead of composing their own mock. The exceptions are pasting into an
+ * editor and the addresses of files, which are added here.
  */
 
 import { vi } from 'vitest';
 import { createVSCodeMock } from '@kkdev92/vscode-ext-kit/testing';
 import { addPasteApi } from './helpers/editor-paste';
+import { addUris } from './helpers/uri';
 
-vi.mock('vscode', () => addPasteApi(createVSCodeMock(vi)));
+vi.mock('vscode', () => addUris(addPasteApi(createVSCodeMock(vi))));

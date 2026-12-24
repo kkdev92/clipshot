@@ -7,7 +7,6 @@
  * system reads it (`../clipboard`).
  */
 
-import * as path from 'path';
 import * as vscode from 'vscode';
 import type {
   ExtensionConfig,
@@ -19,8 +18,13 @@ import type {
   PasteSurface,
   ProcessedImage,
 } from '../core/types';
-import { NoWorkspaceError, getUserErrorMessage, toErrorFields } from '../core/errors';
-import { RESIZE_PRESETS, VSCODE_COMMANDS } from '../core/constants';
+import {
+  ClipboardError,
+  NoWorkspaceError,
+  getUserErrorMessage,
+  toErrorFields,
+} from '../core/errors';
+import { MARKETPLACE_ID, RESIZE_PRESETS, VSCODE_COMMANDS } from '../core/constants';
 import { getClipboardManager } from '../clipboard/clipboard-manager';
 import { fileUriOf, formatReference } from '../document/insert-text';
 import { findClipboardImages, type ClipboardImage } from '../editor/clipboard-images';
@@ -30,6 +34,7 @@ import {
   type Handover,
   type PastedText,
 } from '../editor/paste-provider';
+import { toImageFile } from '../image/image-file';
 import { ImageProcessor, type ImageProcessorOptions } from '../image/image-processor';
 import { isPasted, toTerminalLine, toTerminalPaste } from '../terminal/delivery';
 
@@ -44,6 +49,19 @@ export interface PasteOptions {
 }
 
 const runUnannounced: ProgressRunner = (_message, work) => work();
+
+/**
+ * Whether this runs on the machine of a remote window, and not on the user's
+ *
+ * VS Code runs ClipShot next to the clipboard where it can. In a browser, or
+ * when it is installed on the remote machine only, it cannot.
+ */
+function isOnRemoteMachine(): boolean {
+  return (
+    vscode.env.remoteName !== undefined &&
+    vscode.extensions.getExtension(MARKETPLACE_ID)?.extensionKind === vscode.ExtensionKind.Workspace
+  );
+}
 
 /** One press of the shortcut, with what had the focus when it was pressed. */
 interface PasteRequest {
@@ -80,20 +98,6 @@ function resolveImageOptions(config: ExtensionConfig): ImageProcessorOptions {
     resizeMode: config.resize.mode,
     maxWidth: size.maxWidth,
     maxHeight: size.maxHeight,
-  };
-}
-
-/** The workspace path of a file that is in the workspace already. */
-function toImageFile(uri: vscode.Uri, workspaceRoot: string | undefined): ImageFile {
-  const absolutePath = uri.fsPath;
-  const relative =
-    workspaceRoot === undefined ? absolutePath : path.relative(workspaceRoot, absolutePath);
-  const posix = relative.replace(/\\/g, '/');
-  return {
-    absolutePath,
-    // On another drive there is no relative path, and `relative` is absolute
-    relativePath: path.isAbsolute(relative) || posix.startsWith('../') ? posix : `./${posix}`,
-    fileName: path.basename(absolutePath),
   };
 }
 
@@ -256,7 +260,7 @@ export class PasteHandler {
     }
 
     const { config, logger } = request;
-    const workspaceRoot = this.getWorkspaceRoot(document);
+    const folder = this.getWorkspaceFolder(document);
     const files: ImageFile[] = [];
     const saved: ProcessedImage[] = [];
     const linked: ImageFile[] = [];
@@ -266,13 +270,13 @@ export class PasteHandler {
       // A copy of a file that is in the workspace already would only be one
       // file more to keep up to date
       if (image.uri !== undefined && vscode.workspace.getWorkspaceFolder(image.uri) !== undefined) {
-        const file = toImageFile(image.uri, workspaceRoot);
+        const file = toImageFile(image.uri, folder);
         linked.push(file);
         files.push(file);
         continue;
       }
       try {
-        const file = await this.saveImage(image, workspaceRoot, request);
+        const file = await this.saveImage(image, folder, request);
         saved.push(file);
         files.push(file);
       } catch (error) {
@@ -292,13 +296,13 @@ export class PasteHandler {
 
   private async saveImage(
     image: ClipboardImage,
-    workspaceRoot: string | undefined,
+    folder: vscode.Uri | undefined,
     { config, logger }: PasteRequest
   ): Promise<ProcessedImage> {
-    if (workspaceRoot === undefined) {
+    if (folder === undefined) {
       throw new NoWorkspaceError();
     }
-    const processor = new ImageProcessor(workspaceRoot, logger);
+    const processor = new ImageProcessor(folder, logger);
     return this.processAndSave(processor, await image.read(), config, logger, {
       ...resolveImageOptions(config),
       isFile: image.uri !== undefined,
@@ -324,9 +328,8 @@ export class PasteHandler {
   ): Promise<PasteResult> {
     const { config, logger, editor, surface } = request;
     const options = resolveImageOptions(config);
-    const workspaceRoot = this.getWorkspaceRoot(editor?.document);
-    const processor =
-      workspaceRoot === undefined ? undefined : new ImageProcessor(workspaceRoot, logger);
+    const folder = this.getWorkspaceFolder(editor?.document);
+    const processor = folder === undefined ? undefined : new ImageProcessor(folder, logger);
     // Loads while the clipboard tool runs
     processor?.prepare(options);
 
@@ -380,6 +383,15 @@ export class PasteHandler {
         size: imageBuffer?.length ?? 0,
       });
       return hasImage && imageBuffer ? imageBuffer : undefined;
+    } catch (error) {
+      // What is missing on that machine is no help: the image is not there
+      throw isOnRemoteMachine()
+        ? new ClipboardError(
+            error instanceof Error ? error.message : String(error),
+            'ClipShot runs on the remote machine here, and your clipboard is not there. ' +
+              'Paste into an editor, or install ClipShot on your own computer as well'
+          )
+        : error;
     } finally {
       // Clean up clipboard manager, on success and on error. A failure here
       // neither costs the image nor replaces the error being reported.
@@ -441,19 +453,19 @@ export class PasteHandler {
   }
 
   /**
-   * Get the workspace root path
+   * Get the workspace folder that an image goes into
    *
    * In a multi-root workspace, the folder that holds the document being
    * pasted into: an image saved in the first folder is not where a path
    * relative to another one can reach. A terminal paste, or a document in no
    * folder, takes the first.
    */
-  private getWorkspaceRoot(document: vscode.TextDocument | undefined): string | undefined {
+  private getWorkspaceFolder(document: vscode.TextDocument | undefined): vscode.Uri | undefined {
     const folder =
       document === undefined
         ? undefined
         : vscode.workspace.getWorkspaceFolder(fileUriOf(document));
-    return (folder ?? vscode.workspace.workspaceFolders?.[0])?.uri.fsPath;
+    return (folder ?? vscode.workspace.workspaceFolders?.[0])?.uri;
   }
 
   /**

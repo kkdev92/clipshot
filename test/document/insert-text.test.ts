@@ -9,13 +9,14 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import * as vscode from 'vscode';
 import type { ExtensionConfig, ImageFile } from '../../src/core/types';
 import { fileUriOf, formatReference } from '../../src/document/insert-text';
+import { toImageFile } from '../../src/image/image-file';
 import { createDocument } from '../helpers/editor-paste';
+import { fileUri, remoteUri } from '../helpers/uri';
 
-const IMAGE: ImageFile = {
-  absolutePath: '/workspace/.clipshot/image_001.png',
-  relativePath: './.clipshot/image_001.png',
-  fileName: 'image_001.png',
-};
+const IMAGE: ImageFile = toImageFile(
+  fileUri('/workspace/.clipshot/image_001.png'),
+  fileUri('/workspace')
+);
 
 const PATH = './.clipshot/image_001.png';
 const MARKDOWN = '![image_001.png](./.clipshot/image_001.png)';
@@ -30,7 +31,7 @@ function insertAs(
 
 function documentOf(
   languageId: string,
-  uri: { scheme: string; fsPath: string } = { scheme: 'file', fsPath: '/workspace/README.md' },
+  uri: { scheme: string; fsPath: string } = fileUri('/workspace/README.md'),
   isUntitled = false
 ): vscode.TextDocument {
   return createDocument(uri as vscode.Uri, languageId, isUntitled);
@@ -70,12 +71,52 @@ describe('formatReference', () => {
   });
 
   it.each([
-    ['a file in a remote workspace', { scheme: 'vscode-remote', fsPath: '/workspace/docs/a.md' }, '../.clipshot/image_001.png'],
+    ['a file below the root', fileUri('/workspace/docs/a.md'), '../.clipshot/image_001.png'],
     ['an old revision of a file', { scheme: 'git', fsPath: '/workspace/docs/a.md' }, PATH],
+    ['a file on another machine', remoteUri('/workspace/docs/a.md'), PATH],
   ])('links from %s', (_name, uri, target) => {
     expect(formatReference(IMAGE, insertAs('auto'), documentOf('markdown', uri))).toBe(
       `![image_001.png](${target})`
     );
+  });
+
+  // The paths of the other machine are not written the way of this one, and
+  // the tests run on Windows as well as on Linux and macOS
+  describe('in a remote window', () => {
+    const inFolder = (folder: string, name: string, authority?: string): ImageFile =>
+      toImageFile(remoteUri(`${folder}/${name}`, authority), remoteUri(folder, authority));
+
+    it.each([
+      ['the root', '/home/user/project/README.md', './.clipshot/a%20b.png'],
+      ['a folder below', '/home/user/project/docs/guide/a.md', '../../.clipshot/a%20b.png'],
+      ['the folder of the image', '/home/user/project/.clipshot/a.md', './a%20b.png'],
+    ])('links from a document in %s', (_name, documentPath, target) => {
+      const image = inFolder('/home/user/project', '.clipshot/a b.png');
+
+      expect(formatReference(image, insertAs('auto'), documentOf('markdown', remoteUri(documentPath)))).toBe(
+        `![a b.png](${target})`
+      );
+    });
+
+    it('links between two folders of a Windows machine, and with a file URL between two drives', () => {
+      const image = inFolder('/c:/work/one', 'shots/a b.png');
+      const linkFrom = (documentPath: string): string =>
+        formatReference(image, insertAs('auto'), documentOf('markdown', remoteUri(documentPath)));
+
+      expect(linkFrom('/C:/work/two/a.md')).toBe('![a b.png](../one/shots/a%20b.png)');
+      expect(linkFrom('/d:/notes/a.md')).toBe('![a b.png](file:///c:/work/one/shots/a%20b.png)');
+    });
+
+    it.each([
+      ['a document of this machine', fileUri('/home/user/project/docs/a.md')],
+      ['a document on a third machine', remoteUri('/home/user/project/docs/a.md', 'ssh-remote+other')],
+    ])('gives %s the path in the workspace', (_name, uri) => {
+      const image = inFolder('/home/user/project', '.clipshot/a.png');
+
+      expect(formatReference(image, insertAs('auto'), documentOf('markdown', uri))).toBe(
+        '![a.png](./.clipshot/a.png)'
+      );
+    });
   });
 });
 

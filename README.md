@@ -7,7 +7,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14051/badge)](https://www.bestpractices.dev/projects/14051)
 
 Paste a clipboard image into your workspace and get a relative path at the cursor — one keystroke, no save dialog, no file manager.
-Images are processed on your machine and are never uploaded anywhere.
+Images are processed on your machine and saved in your workspace. Nothing is uploaded to a service.
 *Built for fast docs — paste once, keep writing.*
 
 > **Status:** Active (best-effort maintenance)
@@ -44,12 +44,13 @@ Before reporting a problem or working on this project, read the [project guide](
 - **Image Files Too**: Copy one or several in your file manager or in the Explorer view. A file from outside the workspace is saved in its own format; one that is inside is linked, not copied
 - **Non-Intrusive**: A dedicated shortcut, so ordinary paste keeps working exactly as it did. With no image on the clipboard, it does what VS Code does with that shortcut
 - **Works in the Integrated Terminal**: A shell gets the path typed in, and a command-line AI tool gets it as a paste, which is where such tools take an image from. Nothing is executed
+- **Works in a Remote Window**: In a container, in WSL or over SSH, the clipboard is on your computer and the workspace is not. ClipShot reads the one and saves into the other
 - **Format Aware**: Markdown gets <code>![alt]&#40;path)</code>, HTML gets `<img …>`, everything else gets the bare path
 - **Resizing**: Fit images within bounds, or use the `ai-optimized` preset to cut the tokens an image costs in a chat
 - **Output Formats**: PNG, JPEG or WebP, with quality settings for the lossy two
 - **Cross-Platform**: Windows, macOS and Linux, on x64 and ARM64
-- **Local by Design**: No network requests, no telemetry — the image never leaves your machine
-- **Safe Paths**: Saves are confined to the workspace, resolved through `realpath` so a symlink cannot escape it
+- **Local by Design**: No network requests, no telemetry — the image goes into your workspace and nowhere else
+- **Safe Paths**: Saves are confined to the workspace, and a symbolic link cannot lead one out of it
 
 ---
 
@@ -184,6 +185,21 @@ Set `clipshot.terminal.target` to `clipboard` if you would rather ClipShot did
 not write into whatever is running in your terminal; the path goes to the
 clipboard there as well. The image is saved either way.
 
+### In a Remote Window
+
+In a window that is connected to a container, to WSL or to another machine over
+SSH, the clipboard is on your computer and the workspace is not. ClipShot runs
+on your computer then, and saves the image into the workspace over there,
+through the connection VS Code has already. Everything above works the same way.
+The path is the one on the remote machine, so an AI tool that runs in the
+terminal there can open the image.
+
+ClipShot has to be installed on your own computer for that. If you have it in
+the remote window only, choose **Install Locally** on it in the Extensions view.
+Until then, it runs on the remote machine, which has no access to your
+clipboard: an image can be pasted into an editor, where VS Code hands it over,
+but not in the terminal or anywhere else.
+
 ### Using Another Shortcut
 
 VS Code opens the Markdown preview with `Ctrl+Shift+V`, and ClipShot leaves it
@@ -275,6 +291,7 @@ becomes token cost.
 - **Outside an editor, the clipboard is read through a platform tool** (see [How It Works](#how-it-works)); an application that puts an image on the clipboard in an unusual format may not be recognized
 - **Image files can be pasted into an editor only.** In the terminal and elsewhere, the clipboard has to hold the picture itself
 - **`editor.pasteAs.enabled` has to be on for the quick way in an editor.** With this VS Code setting turned off, a platform tool reads the picture there as well, and image files are not pasted
+- **In a remote window, nothing is saved through a symbolic link.** VS Code does not tell an extension where a link on the other machine leads, so a save directory that is one, or is inside one, is refused. The workspace folder itself can be a link
 - **One paste at a time.** A second paste while one is in flight is declined rather than queued
 
 ---
@@ -333,6 +350,7 @@ if resizing, a format change or a better compression is called for. It is
 written to a temporary file with a cryptographically random name first, and
 moved into place under `clipshot.saveDirectory` without replacing any file
 already there. The temporary file is removed whether the paste succeeds or not.
+In a remote window, VS Code's own file access does this on the other machine.
 
 Activation, settings, logging and shutdown are handled by
 [@kkdev92/vscode-ext-kit](https://github.com/kkdev92/vscode-ext-kit): the
@@ -346,12 +364,12 @@ file still on disk.
 ## Security and Privacy
 
 ClipShot handles data that is often confidential — screenshots of internal
-tools, of code, of documents — so the design keeps it local.
+tools, of code, of documents — so the design keeps it in your workspace.
 
-- **No Network**: The extension makes no network requests and contains no networking code. Nothing about the image is uploaded, and there is nothing to opt out of
+- **No Network**: The extension makes no network requests and contains no networking code. Nothing about the image is sent to a service, and there is nothing to opt out of. In a remote window the image has to get to the workspace on the other machine; VS Code takes it there, over the connection it has open
 - **No Telemetry**: No usage data is collected
 - **Nothing Variable On A Command Line**: The clipboard scripts are constants — Base64-encoded and passed as `-EncodedCommand` on Windows, single-quote escaped on macOS. The one value that changes per paste, the temporary file path, travels in an environment variable, so there is no string for it to be injected into. Where a tool does take a variable argument it is invoked with an argument array rather than a shell string
-- **Path Confinement**: The destination is resolved with `realpath` and checked to be inside the workspace, so neither a crafted file-name pattern nor a symlink can write outside it
+- **Path Confinement**: The destination is resolved with `realpath` and checked to be inside the workspace, so neither a crafted file-name pattern nor a symlink can write outside it. In a remote window, where an extension cannot find out where a link leads, a save directory reached through one is refused
 - **Random Temporary Names**: Temporary files use 16 bytes from `crypto.randomBytes`, and are removed on both the success and failure paths
 - **Metadata**: A screenshot, or any other picture that is not a file, is saved without metadata. A copied *file* is saved as it is, and a photo can say when and where it was taken; converting or resizing it leaves that out
 - **Size Limit**: An image larger than `clipshot.limits.maxFileSizeMB` is refused before it is written
@@ -376,7 +394,9 @@ For the full policy and for vulnerability reporting, see the [security section o
 - Windows, macOS or Linux, on x64 or ARM64
 
 In an editor, VS Code hands over the image, and nothing else is needed. In the
-terminal and elsewhere, ClipShot uses a tool of the platform:
+terminal and elsewhere, ClipShot uses a tool of the platform. In a remote
+window, that is the platform of your own computer, and nothing has to be
+installed on the other machine:
 
 | Platform | Needs |
 | --- | --- |
@@ -408,6 +428,7 @@ six.
 - **The path went into an editor instead of the terminal**: The shortcut in your own `keybindings.json` does not say that it was pressed in the terminal. Give it an entry for the terminal as well — see [Using Another Shortcut](#using-another-shortcut)
 - **The Markdown preview opened instead of a paste**: The clipboard holds no image, and that is what the shortcut does in VS Code then. Paste text with `Ctrl+V`
 - **An AI tool in the terminal shows the path as text**: VS Code did not recognize it. Set `clipshot.terminal.delivery` to `paste`
+- **"ClipShot runs on the remote machine here"**: It is installed in the remote window only, and your clipboard is on your own computer. Install it there as well — see [In a Remote Window](#in-a-remote-window)
 - **Images are not being resized or converted**: For resizing, check `clipshot.resize.mode` is `fit`. Then check the output channel — if the bundled `sharp` binary failed to load, resizing and format conversion are skipped and the reason is logged
 - **`Ctrl+Shift+V` does nothing while the integrated terminal has focus**: A key press in the terminal belongs to the program running there unless the command is on `terminal.integrated.commandsToSkipShell`. ClipShot adds `clipshot.pasteImage` to that list the first time it activates. If the entry is not there — `clipshot.terminal.registerShortcut` is off, or the write did not go through — run **ClipShot: Enable Shortcut in Integrated Terminal** from the Command Palette, which reports what it found. An entry reading `-clipshot.pasteImage` is read as a deliberate opt-out and left alone
 - **Need more detail in the logs**: Open **View → Output → ClipShot**, then set the level in the panel's own dropdown or via `Developer: Set Log Level`. `clipshot.logLevel` is a *floor* on top of that: it can make the log quieter, but it cannot turn on output that VS Code's level is already filtering out

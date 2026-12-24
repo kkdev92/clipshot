@@ -5,11 +5,13 @@
 import { describe, it, expect } from 'vitest';
 import { describePaste } from '../../src/core/paste-message';
 import type { ImageFile, ProcessedImage } from '../../src/core/types';
+import { toImageFile } from '../../src/image/image-file';
+import { fileUri } from '../helpers/uri';
 
 const KEYS = process.platform === 'darwin' ? 'Cmd+V' : 'Ctrl+V';
 
 function file(name: string): ImageFile {
-  return { absolutePath: `/workspace/${name}`, relativePath: `./${name}`, fileName: name };
+  return toImageFile(fileUri(`/workspace/${name}`), fileUri('/workspace'));
 }
 
 function saved(name: string, dimensions: ProcessedImage['dimensions'] = { width: 800, height: 600 }): ProcessedImage {

@@ -112,7 +112,9 @@ export class ClipboardManager {
     if (!isAvailable) {
       throw new ClipboardError(
         `Clipboard provider not available on ${this.platform}`,
-        'Clipboard access is not available'
+        this.platform === 'linux'
+          ? 'No clipboard tool was found. Install wl-clipboard (Wayland) or xclip (X11)'
+          : 'Clipboard access is not available'
       );
     }
 

@@ -28,6 +28,7 @@ import * as vscode from 'vscode';
 import { PasteHandler, getPasteHandler } from '../../src/keyboard/paste-handler';
 import { getClipboardManager } from '../../src/clipboard/clipboard-manager';
 import { ImageProcessor } from '../../src/image/image-processor';
+import { fileUri } from '../helpers/uri';
 
 // Create mock config
 function createMockConfig(overrides: Partial<ExtensionConfig> = {}): ExtensionConfig {
@@ -85,7 +86,7 @@ function arrangeSavedImage(
   processedImage: ProcessedImage
 ): void {
   (vscode.workspace as { workspaceFolders?: unknown[] }).workspaceFolders = [
-    { uri: { fsPath: '/workspace' } },
+    { uri: fileUri('/workspace') },
   ];
   clipboard.getImageData.mockResolvedValue(createMockClipboardData(true));
   clipboard.cleanup.mockResolvedValue(undefined);
@@ -138,6 +139,7 @@ function createMockEditor(
 // Create mock processed image
 function createMockProcessedImage(): ProcessedImage {
   return {
+    uri: fileUri('/workspace/.clipshot/image_001.png'),
     absolutePath: '/workspace/.clipshot/image_001.png',
     relativePath: './.clipshot/image_001.png',
     fileName: 'image_001.png',
@@ -554,8 +556,8 @@ describe('PasteHandler', () => {
   // A path relative to one workspace folder does not reach an image saved in
   // another, so in a multi-root workspace the folder follows the document.
   describe('handlePaste in a multi-root workspace', () => {
-    const first = { uri: { fsPath: '/first' }, name: 'first', index: 0 };
-    const second = { uri: { fsPath: '/second' }, name: 'second', index: 1 };
+    const first = { uri: fileUri('/first'), name: 'first', index: 0 };
+    const second = { uri: fileUri('/second'), name: 'second', index: 1 };
 
     beforeEach(() => {
       arrangeSavedImage(mockClipboardManager, mockImageProcessor, createMockProcessedImage());
@@ -570,7 +572,7 @@ describe('PasteHandler', () => {
       await handler.handlePaste(createMockConfig(), mockLogger);
 
       expect(vscode.workspace.getWorkspaceFolder).toHaveBeenCalledWith(editor.document.uri);
-      expect(ImageProcessor).toHaveBeenCalledWith('/second', mockLogger);
+      expect(ImageProcessor).toHaveBeenCalledWith(second.uri, mockLogger);
     });
 
     it('takes the first folder for a document that is in none of them', async () => {
@@ -579,7 +581,7 @@ describe('PasteHandler', () => {
 
       await handler.handlePaste(createMockConfig(), mockLogger);
 
-      expect(ImageProcessor).toHaveBeenCalledWith('/first', mockLogger);
+      expect(ImageProcessor).toHaveBeenCalledWith(first.uri, mockLogger);
     });
 
     it('takes the first folder for a terminal paste, without asking about the editor behind it', async () => {
@@ -590,7 +592,7 @@ describe('PasteHandler', () => {
       await handler.handlePaste(createMockConfig(), mockLogger, 'terminal');
 
       expect(vscode.workspace.getWorkspaceFolder).not.toHaveBeenCalled();
-      expect(ImageProcessor).toHaveBeenCalledWith('/first', mockLogger);
+      expect(ImageProcessor).toHaveBeenCalledWith(first.uri, mockLogger);
     });
   });
 
@@ -656,6 +658,7 @@ describe('PasteHandler', () => {
     it('percent-encodes what a link cannot carry, and leaves other characters as they are', async () => {
       const processedImage = {
         ...createMockProcessedImage(),
+        uri: fileUri('/workspace/my shots/画像 (1)#2%.png'),
         absolutePath: '/workspace/my shots/画像 (1)#2%.png',
         relativePath: './my shots/画像 (1)#2%.png',
         fileName: '画像 (1)#2%.png',
@@ -685,6 +688,7 @@ describe('PasteHandler', () => {
     it.skipIf(process.platform !== 'win32')('links a file on another drive with a file URL', async () => {
       const processedImage = {
         ...createMockProcessedImage(),
+        uri: fileUri('C:\\workspace\\.clipshot\\image_001.png'),
         absolutePath: 'C:\\workspace\\.clipshot\\image_001.png',
       };
 

@@ -17,6 +17,7 @@ import sharp from 'sharp';
 import { ImageProcessor, type ImageProcessorOptions } from '../../src/image/image-processor';
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { DEFAULTS } from '../../src/core/constants';
+import { fileUri } from '../helpers/uri';
 
 const options: ImageProcessorOptions = {
   format: 'png',
@@ -65,7 +66,7 @@ describe('Saving an image whose name is taken', () => {
     ['a'.repeat(200) + '_${seq3}', 1000, 'a'.repeat(198) + '_1.png'],
     ['画像'.repeat(100) + '_${seq3}', 1000, '画像'.repeat(33) + '_1.png'],
   ])('keeps the first image for %s, and saves one %i ms later as %s', async (pattern, later, second) => {
-    const processor = new ImageProcessor(root);
+    const processor = new ImageProcessor(fileUri(root));
     const first = await processor.processAndSave(red, '.clipshot', pattern, options);
     vi.setSystemTime(new Date(Date.now() + later));
 
@@ -80,10 +81,10 @@ describe('Saving an image whose name is taken', () => {
 
   it('keeps the image saved before the sequence counter started again', async () => {
     // A reloaded window starts its counter at 1 within the same second
-    const first = await new ImageProcessor(root).processAndSave(red, '.clipshot', DEFAULTS.FILE_NAME_PATTERN, options);
+    const first = await new ImageProcessor(fileUri(root)).processAndSave(red, '.clipshot', DEFAULTS.FILE_NAME_PATTERN, options);
     clearSequenceCache();
 
-    const result = await new ImageProcessor(root).processAndSave(blue, '.clipshot', DEFAULTS.FILE_NAME_PATTERN, options);
+    const result = await new ImageProcessor(fileUri(root)).processAndSave(blue, '.clipshot', DEFAULTS.FILE_NAME_PATTERN, options);
 
     expect(result.fileName).toBe('image_20261017_120000_002.png');
     expect(await fs.readFile(first.absolutePath)).toEqual(red);

@@ -6,7 +6,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { findClipboardImages } from '../../src/editor/clipboard-images';
 import { createDataTransfer, type ClipboardContent } from '../helpers/editor-paste';
-import { fileUri, openWorkspace } from '../helpers/workspace';
+import { fileUri } from '../helpers/uri';
+import { openWorkspace } from '../helpers/workspace';
 
 const FOLDER = process.platform === 'win32' ? 'C:\\pictures' : '/pictures';
 const uriOf = (name: string): vscode.Uri => fileUri(`${FOLDER}/${name}`);

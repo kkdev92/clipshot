@@ -73,7 +73,7 @@ src/
 ├── keyboard/             # Paste handling: which way a press of the shortcut takes
 ├── editor/               # Pasting through VS Code, and the images it hands over
 ├── clipboard/            # Clipboard tools, for where VS Code hands over nothing
-├── image/                # Image processing
+├── image/                # Image processing, and saving on this machine or a remote one
 ├── document/             # The text that refers to an image
 └── terminal/             # Getting the path, and the shortcut, into the terminal
 ```
@@ -221,6 +221,7 @@ execFile('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded]);
 - The saved image, and every folder created for it, is checked to be inside the workspace before it is written
 - `realpath()` resolves symbolic links in the part of the path that already exists, so a link cannot lead the image outside the workspace
 - A save directory that leads outside the workspace, through `..` or otherwise, is refused when the image is saved. One whose `..` stays inside the workspace resolves to the folder it names
+- In a remote window the workspace is reached through `vscode.workspace.fs`, which tells that something is a symbolic link but not where it leads. A save directory with a link on the way to it is refused there (`src/image/remote-file.ts`)
 
 ```typescript
 // Path validation (src/security/path-validator.ts, simplified)

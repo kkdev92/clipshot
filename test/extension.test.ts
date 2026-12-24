@@ -25,6 +25,7 @@ import type * as vscodeTypes from 'vscode';
 import { COMMANDS, EXTENSION_NAME } from '../src/core/constants';
 import type { Logger, PasteResult } from '../src/core/types';
 import type { PasteOptions } from '../src/keyboard/paste-handler';
+import { fileUri } from './helpers/uri';
 
 let vscode: typeof import('vscode');
 let extension: typeof import('../src/extension');
@@ -274,6 +275,7 @@ describe('extension', () => {
 
   describe('paste command', () => {
     const image = {
+      uri: fileUri('/workspace/.clipshot/image_001.png'),
       absolutePath: '/workspace/.clipshot/image_001.png',
       relativePath: './.clipshot/image_001.png',
       fileName: 'image_001.png',

@@ -22,6 +22,7 @@ import {
   createPngWithHugeDimensions,
   createLargeBufferMB,
 } from '../helpers/image-fixtures';
+import { fileUri } from '../helpers/uri';
 
 describe('ImageProcessor', () => {
   let testDir: string;
@@ -39,7 +40,7 @@ describe('ImageProcessor', () => {
   beforeEach(async () => {
     const tmpBase = await fs.realpath(os.tmpdir());
     testDir = await fs.mkdtemp(path.join(tmpBase, 'clipshot-imgproc-test-'));
-    processor = new ImageProcessor(testDir);
+    processor = new ImageProcessor(fileUri(testDir));
   });
 
   afterEach(async () => {
@@ -294,19 +295,18 @@ describe('ImageProcessor', () => {
     });
   });
 
-  describe('getPathGenerator', () => {
-    it('should return PathGenerator instance', () => {
-      const pathGenerator = processor.getPathGenerator();
-      expect(pathGenerator).toBeDefined();
-      expect(typeof pathGenerator.generateFileName).toBe('function');
-    });
-  });
+  describe('save directory', () => {
+    it.each([
+      ['docs/images', './docs/images/a.png'],
+      ['docs\\images\\', './docs/images/a.png'],
+      ['/images/', './images/a.png'],
+      ['.', './a.png'],
+    ])('should save into %s', async (directory, relativePath) => {
+      const result = await processor.processAndSave(VALID_PNG_BUFFER, directory, 'a', defaultOptions);
 
-  describe('getFileWriter', () => {
-    it('should return FileWriter instance', () => {
-      const fileWriter = processor.getFileWriter();
-      expect(fileWriter).toBeDefined();
-      expect(typeof fileWriter.writeAtomic).toBe('function');
+      expect(result.relativePath).toBe(relativePath);
+      expect(result.absolutePath).toBe(path.join(testDir, relativePath));
+      expect(await fs.readdir(path.dirname(result.absolutePath))).toEqual(['a.png']);
     });
   });
 
