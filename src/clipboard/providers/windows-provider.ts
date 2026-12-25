@@ -29,6 +29,7 @@ const POWERSHELL_EXECUTABLES = ['powershell.exe', 'pwsh'] as const;
  * PowerShell script to check if clipboard contains an image and save it to a temp file.
  *
  * Output format: ::RESULT::hasImage,hasText,tempFilePath
+ * or, when an error ended it: ::ERROR::identifier 0xHRESULT, and exit code 1
  *
  * Optimizations applied:
  * - Single Add-Type call loads both assemblies at once
@@ -38,11 +39,32 @@ const POWERSHELL_EXECUTABLES = ['powershell.exe', 'pwsh'] as const;
  *   alpha channel that GetImage() drops
  */
 const CLIPBOARD_SCRIPT = `
+# An error of a .NET method ends its statement only. What comes after it would
+# find nothing, and answer that there is no image. The answer is in ASCII: the
+# message of the error is in the language of Windows.
+$ErrorActionPreference = 'Stop'
+trap {
+    $cause = $_.Exception
+    while ($cause.InnerException) { $cause = $cause.InnerException }
+    "::ERROR::{0} 0x{1:X8}" -f $_.FullyQualifiedErrorId, $cause.HResult
+    exit 1
+}
+
 # Load required .NET assemblies in a single call for faster startup
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 
 $clipboard = [System.Windows.Forms.Clipboard]
-$hasText = $clipboard::ContainsText()
+
+# One program at a time can have the clipboard open. .NET waits a second for it,
+# and a program that puts a large image there can take longer.
+for ($attempt = 1; ; $attempt++) {
+    try {
+        $hasText = $clipboard::ContainsText()
+        break
+    } catch {
+        if ($attempt -eq 4) { throw }
+    }
+}
 
 # Early exit if no image in clipboard
 if (-not $clipboard::ContainsImage()) {
@@ -54,17 +76,22 @@ $tempPath = $env:CLIP_TEMP_PATH
 
 # Fast path: many apps put an encoded PNG directly on the clipboard.
 # Writing those bytes as-is avoids a GDI+ re-encode entirely.
-$dataObject = $clipboard::GetDataObject()
-if ($dataObject -ne $null -and $dataObject.GetDataPresent("PNG")) {
-    $pngStream = $dataObject.GetData("PNG")
-    if ($pngStream -is [System.IO.Stream] -and $pngStream.Length -gt 8) {
-        $pngStream.Position = 0
-        $fileStream = [System.IO.File]::Create($tempPath)
-        $pngStream.CopyTo($fileStream)
-        $fileStream.Dispose()
-        "::RESULT::True,$hasText,$tempPath"
-        return
+$pngStream = $null
+try {
+    $dataObject = $clipboard::GetDataObject()
+    if ($dataObject -ne $null -and $dataObject.GetDataPresent("PNG")) {
+        $pngStream = $dataObject.GetData("PNG")
     }
+} catch {
+    # The app may still hand over the image in the other format
+}
+if ($pngStream -is [System.IO.Stream] -and $pngStream.Length -gt 8) {
+    $pngStream.Position = 0
+    $fileStream = [System.IO.File]::Create($tempPath)
+    $pngStream.CopyTo($fileStream)
+    $fileStream.Dispose()
+    "::RESULT::True,$hasText,$tempPath"
+    return
 }
 
 # Fallback: decode via GDI+ and encode as PNG
@@ -117,6 +144,14 @@ function isTimeout(error: unknown): boolean {
 /** The executable is not on the PATH. */
 function isNotFound(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+/** CLIPBRD_E_CANT_OPEN, the error of a clipboard that another program has open. */
+const CANNOT_OPEN = '0x800401D0';
+
+/** What the script said about the error that ended it, if it got that far. */
+function scriptError(error: unknown): string | undefined {
+  return /^::ERROR::(.*)/m.exec((error as { stdout?: string }).stdout ?? '')?.[1];
 }
 
 /**
@@ -183,11 +218,19 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
           // Waiting out a second timeout would only make the wait longer
           throw new ClipboardError('Clipboard read timed out');
         }
+        const reason = scriptError(error);
+        if (reason?.endsWith(CANNOT_OPEN) === true) {
+          // This PowerShell works, and the next one would not get it either
+          throw new ClipboardError(
+            `Could not open the clipboard: ${reason}`,
+            vscode.l10n.t('Another program is using the clipboard. Try again in a moment')
+          );
+        }
         if (!isNotFound(error)) {
           // Of several failures, the first from a PowerShell that ran is the
           // one worth reporting
           failure ??= new ClipboardError(
-            `Failed to read clipboard: ${error instanceof Error ? error.message : String(error)}`
+            `Failed to read clipboard: ${reason ?? (error instanceof Error ? error.message : String(error))}`
           );
         }
       }
@@ -222,24 +265,17 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
       windowsHide: true,
     });
 
-    // Ignore non-error stderr output:
-    // - WARNING: PowerShell warnings
-    // - CLIXML progress messages (contain '<Objs' with 'progress' type)
-    //   These occur during first-time .NET assembly loading
-    if (stderr && !this.isIgnorableStderr(stderr)) {
-      throw new ClipboardError(`PowerShell error: ${stderr}`);
+    // Find the result line. The script gives one only when it got through, so
+    // what else is on stderr then is not about an error: PowerShell also writes
+    // its progress there, such as that it loads a module for the first time.
+    const resultLine = stdout.split('\n').find((line) => line.startsWith('::RESULT::'));
+    if (resultLine === undefined) {
+      throw new ClipboardError(`PowerShell gave no result: ${stderr}`);
     }
-
-    return this.parseResult(stdout);
+    return this.parseResult(resultLine);
   }
 
-  private parseResult(stdout: string): ClipboardData {
-    // Find the result line
-    const resultLine = stdout.split('\n').find((line) => line.startsWith('::RESULT::'));
-    if (resultLine === undefined || resultLine === '') {
-      return this.createEmptyClipboardData();
-    }
-
+  private parseResult(resultLine: string): ClipboardData {
     const parts = resultLine.replace('::RESULT::', '').trim().split(',');
     const hasImage = parts[0]?.toLowerCase() === 'true';
     const hasText = parts[1]?.toLowerCase() === 'true';
@@ -264,63 +300,11 @@ export class WindowsClipboardProvider extends BaseClipboardProvider {
         hasText,
         imageBuffer: buffer,
       };
-    } catch {
-      return {
-        hasImage: false,
-        hasText,
-        imageBuffer: null,
-      };
+    } catch (error) {
+      throw new ClipboardError(
+        `Could not read the image PowerShell wrote: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
-  }
-
-  /**
-   * Determines if stderr output from PowerShell can be safely ignored.
-   *
-   * PowerShell writes several types of non-error messages to stderr:
-   *
-   * 1. **WARNING messages**: Informational warnings that don't indicate failure
-   *
-   * 2. **CLIXML progress messages**: XML-formatted progress notifications that occur
-   *    during first-time loading of .NET assemblies (System.Windows.Forms, System.Drawing).
-   *    These are commonly seen on devices where the assemblies haven't been cached yet,
-   *    such as fresh Windows installations or Surface devices.
-   *
-   *    Example CLIXML progress message:
-   *    ```xml
-   *    #< CLIXML
-   *    <Objs Version="1.1.0.1" xmlns="...">
-   *      <Obj S="progress" RefId="0">
-   *        <MS><PR N="Record"><T>Completed</T>...</PR></MS>
-   *      </Obj>
-   *    </Objs>
-   *    ```
-   *
-   * @param stderr - The stderr output from PowerShell execution
-   * @returns true if the stderr content is non-error output that can be ignored
-   *
-   * @see https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection
-   */
-  private isIgnorableStderr(stderr: string): boolean {
-    // PowerShell warnings (stream 3) are redirected to stderr but aren't errors
-    if (stderr.includes('WARNING')) {
-      return true;
-    }
-
-    // CLIXML progress messages from .NET assembly loading
-    // These occur during first-time loading of System.Windows.Forms/System.Drawing
-    // The presence of both '<Objs' (CLIXML root) and 'progress' (stream type) indicates
-    // this is a progress notification, not an error
-    if (stderr.includes('<Objs') && stderr.includes('progress')) {
-      return true;
-    }
-
-    // Progress messages that have completed successfully
-    // The <T>Completed</T> tag indicates the operation finished without error
-    if (stderr.includes('<T>Completed</T>')) {
-      return true;
-    }
-
-    return false;
   }
 
   async cleanup(): Promise<void> {

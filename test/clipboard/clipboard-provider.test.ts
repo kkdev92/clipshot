@@ -20,7 +20,7 @@ class TestClipboardProvider extends BaseClipboardProvider {
   }
 
   async getImageData(): Promise<ClipboardData> {
-    return this.createEmptyClipboardData();
+    return { hasImage: false, hasText: false, imageBuffer: null };
   }
 
   async cleanup(): Promise<void> {
@@ -29,11 +29,6 @@ class TestClipboardProvider extends BaseClipboardProvider {
 
   async isAvailable(): Promise<boolean> {
     return true;
-  }
-
-  // Expose protected methods for testing
-  public testCreateEmptyClipboardData(): ClipboardData {
-    return this.createEmptyClipboardData();
   }
 }
 
@@ -47,16 +42,6 @@ describe('BaseClipboardProvider', () => {
   describe('getPlatform', () => {
     it('should return the platform name', () => {
       expect(provider.getPlatform()).toBe('test');
-    });
-  });
-
-  describe('createEmptyClipboardData', () => {
-    it('should return empty clipboard data object', () => {
-      const result = provider.testCreateEmptyClipboardData();
-
-      expect(result.hasImage).toBe(false);
-      expect(result.hasText).toBe(false);
-      expect(result.imageBuffer).toBeNull();
     });
   });
 

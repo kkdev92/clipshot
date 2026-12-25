@@ -12,6 +12,7 @@ import * as os from 'os';
 import sharp from 'sharp';
 import * as vscode from 'vscode';
 import { createMockLogger } from '@kkdev92/vscode-ext-kit/testing';
+import { ClipboardError } from '../../src/core/errors';
 import type { ExtensionConfig, PasteResult } from '../../src/core/types';
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { undoPaste } from '../../src/document/undo-paste';
@@ -225,6 +226,51 @@ describe('A paste into an editor', () => {
       expect(result.error).toContain('large');
       expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
       expect(await savedNames()).toEqual([]);
+      expect(getClipboardManager).not.toHaveBeenCalled();
+    });
+  });
+
+  // Another program can have the clipboard open. VS Code does not wait for that
+  // as long as a clipboard tool does, and hands over an image without its data.
+  describe('of a screenshot that VS Code could not read', () => {
+    const unread = screenshot(Buffer.alloc(0));
+
+    it('reads it with a clipboard tool', async () => {
+      const image = await createImage('png');
+      readImageWithTool.mockResolvedValue({ hasImage: true, hasText: false, imageBuffer: image });
+
+      const { result, log } = await paste(unread);
+
+      expect(log).toEqual({
+        inserted: ['![shot_001.png](./.clipshot/shot_001.png)'],
+        commands: [PASTE_AS],
+      });
+      expect(result).toMatchObject({ success: true, destination: 'editor' });
+      expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it('says why the clipboard tool cannot read it either', async () => {
+      readImageWithTool.mockRejectedValue(new ClipboardError('no access', 'The clipboard is in use'));
+
+      const { result, log } = await paste(unread);
+
+      expect(result).toEqual({ success: false, error: 'The clipboard is in use' });
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
+    });
+
+    it('fails when the clipboard tool finds no image', async () => {
+      const { result, log } = await paste(unread);
+
+      expect(result).toEqual({ success: false, error: 'Failed to process image' });
+      expect(log).toEqual({ inserted: [], commands: [PASTE_AS] });
+    });
+
+    it('does not look for another image in place of an empty file', async () => {
+      const file = await copiedFile('empty.png', 'image/png', Buffer.alloc(0));
+
+      const { result } = await paste({ uriList: [file.uri!.toString()], files: [file] });
+
+      expect(result).toEqual({ success: false, error: 'Failed to process image' });
       expect(getClipboardManager).not.toHaveBeenCalled();
     });
   });
@@ -785,6 +831,40 @@ describe('A paste into an editor', () => {
       expect(log.inserted).toEqual([]);
       expect(editor.typed).toEqual([REFERENCE]);
       expect(result).toMatchObject({ success: true, destination: 'editor' });
+    });
+
+    // VS Code names an image it could not read, and its data is empty
+    describe('and without the data of the image', () => {
+      const unread = screenshot(Buffer.alloc(0));
+
+      it('has the image that the clipboard tool is reading', async () => {
+        const { log, arrive, handle } = await press(unread);
+        readImageWithTool.mockImplementation(async () => {
+          await arrive();
+          return { hasImage: true, hasText: false, imageBuffer: image };
+        });
+
+        const result = await handle();
+
+        expect([...log.inserted, ...editor.typed]).toEqual([REFERENCE]);
+        expect(result).toMatchObject({ success: true, destination: 'editor' });
+        expect(await savedNames()).toEqual(['shot_001.png']);
+        expect(readImageWithTool).toHaveBeenCalledTimes(1);
+      });
+
+      it('says why the clipboard tool cannot read it either', async () => {
+        const { log, arrive, handle } = await press(unread);
+        readImageWithTool.mockImplementation(async () => {
+          await arrive();
+          throw new ClipboardError('no access', 'The clipboard is in use');
+        });
+
+        const result = await handle();
+
+        expect(result).toEqual({ success: false, error: 'The clipboard is in use' });
+        expect([...log.inserted, ...editor.typed]).toEqual([]);
+        expect(readImageWithTool).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe('and after the reference is in the document', () => {

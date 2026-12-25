@@ -57,6 +57,7 @@ want, and what a paste leaves behind can be cleaned up.**
   that is small enough after resizing and conversion used to be refused.
 - The settings are in sections, with a description for each value.
 - `THIRD_PARTY_LICENSES.md` lists every package that ClipShot comes with.
+- Updated the bundled extension utilities.
 
 ### Fixed
 
@@ -65,6 +66,10 @@ want, and what a paste leaves behind can be cleaned up.**
   nowhere once you had gone to another one.
 - The numbers in the names of images that are pasted together no longer start
   again when a second ends in the middle of the paste.
+- On Windows, ClipShot says when it could not read the clipboard, such as while
+  another program has it open. It used to act as if there were no image.
+- A paste into an editor waits some seconds for a program that has the clipboard
+  open. It used to end with `Failed to process image`.
 - The texts of the LGPL and the GPL, which apply to the image library that
   ClipShot comes with, are in the package. It only had links to them.
 

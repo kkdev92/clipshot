@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { exec, execFile } from 'child_process';
-import { writeFileSync } from 'fs';
+import { rmSync, writeFileSync } from 'fs';
 
 vi.mock('child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('child_process')>();
@@ -62,6 +62,11 @@ function notFound(file: string): Error {
 /** What Node reports when PowerShell ran and exited with an error. */
 function failed(file: string): Error {
   return Object.assign(new Error(`Command failed: ${file} -NoLogo`), { code: 1, killed: false });
+}
+
+/** What Node reports when an error ended the script, which says which one. */
+function endedBy(file: string, reason: string): Error {
+  return Object.assign(failed(file), { stdout: `::ERROR::${reason}\r\n`, stderr: '' });
 }
 
 /** What Node reports when the child outlived `timeout` and was ended. */
@@ -237,6 +242,49 @@ describe('WindowsClipboardProvider starting PowerShell', () => {
 
     await expect(provider.getImageData()).rejects.toThrow('Clipboard read timed out');
     expect(starts.map((start) => start.file)).toEqual(['powershell.exe']);
+  });
+
+  it('says that another program has the clipboard, and asks no other PowerShell for it', async () => {
+    const starts = fakePowerShell(({ file }) => endedBy(file, 'ExternalException 0x800401D0'));
+
+    const failure = await provider.getImageData().then(
+      () => null,
+      (error: unknown) => error
+    );
+
+    expect(failure).toBeInstanceOf(ClipboardError);
+    expect((failure as ClipboardError).message).toContain('ExternalException 0x800401D0');
+    expect((failure as ClipboardError).userMessage).toBe(
+      'Another program is using the clipboard. Try again in a moment'
+    );
+    expect(starts.map((start) => start.file)).toEqual(['powershell.exe']);
+  });
+
+  it('reports the error that ended the script when PowerShell 7 is not installed', async () => {
+    const starts = fakePowerShell(({ file }) =>
+      file === 'powershell.exe' ? endedBy(file, 'TypeNotFound 0x80131501') : notFound(file)
+    );
+
+    await expect(provider.getImageData()).rejects.toThrow(
+      /^Failed to read clipboard: TypeNotFound 0x80131501$/
+    );
+    expect(starts.map((start) => start.file)).toEqual(['powershell.exe', 'pwsh']);
+  });
+
+  it('does not take a missing answer for a clipboard without an image', async () => {
+    fakePowerShell(() => ({ stdout: '' }));
+
+    await expect(provider.getImageData()).rejects.toBeInstanceOf(ClipboardError);
+  });
+
+  it('does not take an image that cannot be read back for a clipboard without one', async () => {
+    fakePowerShell(({ options }) => {
+      const target = options.env?.CLIP_TEMP_PATH ?? '';
+      rmSync(target);
+      return { stdout: `::RESULT::True,False,${target}\r\n` };
+    });
+
+    await expect(provider.getImageData()).rejects.toBeInstanceOf(ClipboardError);
   });
 
   it('accepts the progress record PowerShell writes to stderr on a first run', async () => {

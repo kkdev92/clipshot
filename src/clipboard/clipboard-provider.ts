@@ -56,15 +56,4 @@ export abstract class BaseClipboardProvider implements IClipboardProvider {
   getPlatform(): string {
     return this.name;
   }
-
-  /**
-   * Create an empty clipboard data object
-   */
-  protected createEmptyClipboardData(): ClipboardData {
-    return {
-      hasImage: false,
-      hasText: false,
-      imageBuffer: null,
-    };
-  }
 }

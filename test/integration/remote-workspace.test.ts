@@ -170,6 +170,20 @@ describe('A paste in a remote window', () => {
     expect(cleanup).toHaveBeenCalledOnce();
   });
 
+  it('does not look for an image that VS Code could not read where the clipboard is not', async () => {
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue({ extensionKind: 2 } as never);
+    Object.assign(vscode.env, { remoteName: 'codespaces' });
+    const log = await pasteIntoEditor(remoteUri(`${FOLDER}/README.md`), {
+      files: [{ mimeType: 'image/png', data: Buffer.alloc(0) }],
+    });
+
+    const result = await paste();
+
+    expect(result).toEqual({ success: false, error: 'Failed to process image' });
+    expect(log.inserted).toEqual([]);
+    expect(getClipboardManager).not.toHaveBeenCalled();
+  });
+
   it('says why nothing is saved through a link', async () => {
     machine.put(`${FOLDER}/.clipshot`, { type: 'link', to: '/mnt/shots' });
     useTerminal('bash');

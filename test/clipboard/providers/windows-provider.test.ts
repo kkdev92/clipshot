@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { exec, execFile } from 'child_process';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
@@ -17,6 +17,8 @@ import {
   POWERSHELL_ARGUMENTS,
   WindowsClipboardProvider,
 } from '../../../src/clipboard/providers/windows-provider';
+import { PNG_SIGNATURE } from '../../../src/core/constants';
+import { encodePowerShellCommand } from '../../../src/security/sanitizer';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -67,81 +69,6 @@ describe('WindowsClipboardProvider', () => {
         const provider = new WindowsClipboardProvider();
         const isAvailable = await provider.isAvailable();
         expect(isAvailable).toBe(false);
-      }
-    });
-  });
-
-  /**
-   * Tests for stderr handling patterns
-   *
-   * PowerShell outputs various non-error messages to stderr that the provider
-   * must correctly identify and ignore:
-   *
-   * 1. **CLIXML progress messages**: XML-formatted progress notifications during
-   *    first-time .NET assembly loading (System.Windows.Forms, System.Drawing).
-   *    These commonly occur on:
-   *    - Fresh Windows installations
-   *    - Surface devices (Laptop 5, Pro, etc.)
-   *    - Systems where PowerShell assemblies haven't been cached
-   *
-   * 2. **WARNING messages**: PowerShell warnings that don't indicate failure
-   *
-   * Note: The `isIgnorableStderr` method is private, so we test the patterns
-   * it checks for rather than the method directly. This ensures our test
-   * fixtures match real-world stderr output.
-   *
-   * @see https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection
-   */
-  describe('stderr handling patterns', () => {
-    /**
-     * Actual CLIXML progress message captured from Surface Laptop 5 (x64)
-     * when System.Windows.Forms assembly is loaded for the first time.
-     *
-     * Structure:
-     * - `#< CLIXML` header indicates CLIXML format
-     * - `<Objs>` root element with PowerShell namespace
-     * - `<Obj S="progress">` indicates this is progress stream output
-     * - `<T>Completed</T>` indicates successful completion
-     * - Japanese text: "モジュールを初めて使用するための準備をしています"
-     *   (Preparing to use the module for the first time)
-     */
-    const CLIXML_PROGRESS_MESSAGE = `#< CLIXML
-<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>モジュールを初めて使用するための準備をしています。</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>`;
-
-    it('should contain CLIXML root element pattern (<Objs)', () => {
-      // The provider checks for '<Objs' to identify CLIXML format
-      expect(CLIXML_PROGRESS_MESSAGE).toContain('<Objs');
-    });
-
-    it('should contain progress stream indicator', () => {
-      // The provider checks for 'progress' to identify progress messages
-      // This appears as S="progress" in the Obj element
-      expect(CLIXML_PROGRESS_MESSAGE).toContain('progress');
-    });
-
-    it('should contain completion status tag', () => {
-      // The provider checks for '<T>Completed</T>' to identify successful completion
-      // Messages with this tag are safe to ignore
-      expect(CLIXML_PROGRESS_MESSAGE).toContain('<T>Completed</T>');
-    });
-
-    it('should match PowerShell CLIXML namespace', () => {
-      // Verify this is genuine PowerShell CLIXML output
-      expect(CLIXML_PROGRESS_MESSAGE).toContain(
-        'xmlns="http://schemas.microsoft.com/powershell/2004/04"'
-      );
-    });
-
-    it('WARNING messages should contain WARNING keyword', () => {
-      // PowerShell warnings are identified by the 'WARNING' prefix
-      const warningExamples = [
-        'WARNING: Some non-critical warning',
-        'WARNING: The cmdlet is deprecated',
-        'WARNING: This operation may take a long time',
-      ];
-
-      for (const warning of warningExamples) {
-        expect(warning).toContain('WARNING');
       }
     });
   });
@@ -229,6 +156,105 @@ describe('WindowsClipboardProvider', () => {
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
+    });
+  });
+
+  // The whole script in Windows PowerShell, with a class in the place of the
+  // clipboard: what it answers when the clipboard refuses, on a machine whose
+  // own clipboard stays out of it.
+  describe('CLIPBOARD_SCRIPT with a clipboard that refuses (Windows only)', () => {
+    // CLIPBRD_E_CANT_OPEN, which .NET throws when another program has it open
+    const REFUSE =
+      'throw new System.Runtime.InteropServices.ExternalException("no", unchecked((int)0x800401D0));';
+
+    interface Answer {
+      code: number;
+      stdout: string;
+      image: Buffer;
+    }
+
+    /**
+     * Run the script on a clipboard that refuses everything but what is given
+     * here. The class is compiled, as the real one is: PowerShell goes on after
+     * an error in a method of .NET, and not after one in a class of its own.
+     */
+    async function run(methods: Record<string, string> = {}): Promise<Answer> {
+      const method = (type: string, name: string): string =>
+        `public static ${type} ${name}() { ${methods[name] ?? REFUSE} }`;
+      const standIn = `Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition '
+        public static class FakeClipboard {
+          public static int Asked;
+          ${method('bool', 'ContainsText')}
+          ${method('bool', 'ContainsImage')}
+          ${method('object', 'GetDataObject')}
+          ${method('object', 'GetImage')}
+        }'`;
+      const clipboard = '[System.Windows.Forms.Clipboard]';
+      expect(CLIPBOARD_SCRIPT).toContain(clipboard);
+      const script = `${standIn}\n${CLIPBOARD_SCRIPT.replace(clipboard, '[FakeClipboard]')}`;
+
+      const folder = mkdtempSync(join(tmpdir(), 'clipshot-test-'));
+      const target = join(folder, 'clipboard.png');
+      writeFileSync(target, '');
+      try {
+        const { code, stdout } = await execFileAsync(
+          'powershell.exe',
+          [...POWERSHELL_ARGUMENTS.slice(0, -1), encodePowerShellCommand(script)],
+          {
+            timeout: POWERSHELL_TIMEOUT_MS,
+            env: { ...process.env, CLIP_TEMP_PATH: target },
+            windowsHide: true,
+          }
+        ).then(
+          (result) => ({ code: 0, stdout: result.stdout }),
+          (error: unknown) => error as { code: number; stdout: string }
+        );
+        return { code, stdout, image: readFileSync(target) };
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    }
+
+    it('should answer with the error, and not that there is no image', async () => {
+      if (process.platform !== 'win32') {
+        return;
+      }
+
+      const { code, stdout } = await run();
+
+      expect(stdout.trim()).toBe('::ERROR::ExternalException 0x800401D0');
+      expect(code).toBe(1);
+    });
+
+    it('should ask again when another program is done with the clipboard soon', async () => {
+      if (process.platform !== 'win32') {
+        return;
+      }
+
+      const { code, stdout } = await run({
+        ContainsText: `if (++Asked < 4) ${REFUSE} return true;`,
+        ContainsImage: 'return false;',
+      });
+
+      expect(stdout.trim()).toBe('::RESULT::False,True,');
+      expect(code).toBe(0);
+    });
+
+    it('should take the image the other way when its PNG data is refused', async () => {
+      if (process.platform !== 'win32') {
+        return;
+      }
+
+      const { code, stdout, image } = await run({
+        ContainsText: 'return false;',
+        ContainsImage: 'return true;',
+        GetImage: 'return new System.Drawing.Bitmap(3, 2);',
+      });
+
+      expect(stdout.trim()).toMatch(/^::RESULT::True,False,/);
+      expect(code).toBe(0);
+      expect(image.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)).toBe(true);
+      expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([3, 2]);
     });
   });
 });
