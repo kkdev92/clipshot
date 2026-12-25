@@ -57,6 +57,7 @@ want, and what a paste leaves behind can be cleaned up.**
   that is small enough after resizing and conversion used to be refused.
 - The settings are in sections, with a description for each value.
 - `THIRD_PARTY_LICENSES.md` lists every package that ClipShot comes with.
+- Updated the bundled extension utilities.
 
 ### Fixed
 
