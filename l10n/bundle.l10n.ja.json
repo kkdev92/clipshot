@@ -13,6 +13,7 @@
   "{0} of {1} files": "{1} ファイル中 {0} ファイル",
   "{0} was kept, because {1} still refers to it": "{1} がまだ参照しているため、{0} は残しました",
   "An unknown error occurred": "不明なエラーが起きました",
+  "Another program is using the clipboard. Try again in a moment": "ほかのプログラムがクリップボードを使っています。少し待ってから、もう一度貼り付けてください",
   "Clipboard access is not available": "クリップボードを読み取れません",
   "ClipShot could not update terminal.integrated.commandsToSkipShell. Add \"clipshot.pasteImage\" to it by hand to use {0} in the integrated terminal.": "terminal.integrated.commandsToSkipShell を更新できませんでした。統合ターミナルで {0} を使うには、\"clipshot.pasteImage\" を手で足してください。",
   "ClipShot runs on the remote machine here, and your clipboard is not there. Paste into an editor, or install ClipShot on your own computer as well": "このウィンドウの ClipShot はリモートのマシンで動いていて、お使いのクリップボードを読めません。エディターに貼り付けるか、手元のコンピューターにも ClipShot を入れてください",

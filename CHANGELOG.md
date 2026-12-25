@@ -66,6 +66,8 @@ want, and what a paste leaves behind can be cleaned up.**
   nowhere once you had gone to another one.
 - The numbers in the names of images that are pasted together no longer start
   again when a second ends in the middle of the paste.
+- On Windows, ClipShot says when it could not read the clipboard, such as while
+  another program has it open. It used to act as if there were no image.
 - The texts of the LGPL and the GPL, which apply to the image library that
   ClipShot comes with, are in the package. It only had links to them.
 
