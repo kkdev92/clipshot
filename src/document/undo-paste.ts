@@ -8,8 +8,10 @@
 import * as vscode from 'vscode';
 import { FileOperationError } from '../core/errors';
 import type { PasteTrace, ProcessedImage } from '../core/types';
+import { fingerprintOf } from '../image/fingerprint';
 import { moveToTrash } from '../image/trash';
-import { escapeRegExp, MentionSearch } from './mentions';
+import { MentionSearch } from './mentions';
+import { findText, isJoined, type Place } from './text-places';
 
 /** Asks the user something that can be answered with yes or no. */
 export type Ask = (question: string, yes: string) => Promise<boolean>;
@@ -23,16 +25,16 @@ export type Ask = (question: string, yes: string) => Promise<boolean>;
  * @returns what is not as it was before, for the user to read
  */
 export async function undoPaste(
-  { document: uri, text, replaced, saved }: PasteTrace,
+  paste: PasteTrace,
   ask: Ask
 ): Promise<string | undefined> {
+  const { document: uri, replaced, saved } = paste;
   const document = await openDocument(uri);
   const content = document?.getText() ?? '';
-  const places = findText(text, content);
+  const places = placesOf(paste, content);
   const documentName = vscode.workspace.asRelativePath(uri);
 
-  // A text that is there more often, or less, is not the one that was pasted
-  if (document !== undefined && places.length > 0 && places.length === replaced.length) {
+  if (document !== undefined && places !== undefined) {
     const edit = new vscode.WorkspaceEdit();
     places.forEach(([start, end], index) =>
       edit.replace(
@@ -96,22 +98,41 @@ async function openDocument(uri: vscode.Uri): Promise<vscode.TextDocument | unde
   );
 }
 
-/** Where a text is, however VS Code has indented the lines after the first. */
-function findText(text: string, content: string): [start: number, end: number][] {
-  const pattern = text
-    .split('\n')
-    .map((line, index) => escapeRegExp(index === 0 ? line : line.trimStart()))
-    .join('\\r?\\n[ \\t]*');
-  return [...content.matchAll(new RegExp(pattern, 'g'))].map(({ index, 0: match }) => [
-    index,
-    index + match.length,
-  ]);
+/**
+ * Where the text of a paste is, one place for each cursor
+ *
+ * @returns undefined when it has been changed, or when nobody can tell which of
+ *   several is the one that was pasted
+ */
+function placesOf(
+  { text, replaced, saved, places }: PasteTrace,
+  content: string
+): readonly Place[] | undefined {
+  const there = places.findIn(content);
+  if (there?.length === replaced.length) {
+    return there;
+  }
+  // It can have been moved, and is the one that was pasted if nothing else in
+  // the document has to do with the image
+  const found = findText(text, content);
+  const isMoved =
+    found.length === replaced.length &&
+    new Set(replaced).size === 1 &&
+    !found.some((place) => isJoined(content, place)) &&
+    mentionedIn(text, saved).length === saved.length &&
+    mentionedIn(without(content, found), saved).length === 0;
+  return isMoved ? found : undefined;
 }
 
-async function discard({ uri, relativePath, fileSize }: ProcessedImage): Promise<void> {
-  let size: number;
+function without(content: string, places: readonly Place[]): string {
+  const ends = [0, ...places.map(([, end]) => end)];
+  const starts = [...places.map(([start]) => start), content.length];
+  return ends.map((end, index) => content.slice(end, starts[index])).join('\n');
+}
+
+async function discard({ uri, relativePath, fingerprint }: ProcessedImage): Promise<void> {
   try {
-    ({ size } = await vscode.workspace.fs.stat(uri));
+    await vscode.workspace.fs.stat(uri);
   } catch {
     // Someone else was faster
     return;
@@ -119,7 +140,7 @@ async function discard({ uri, relativePath, fileSize }: ProcessedImage): Promise
   if (await moveToTrash(uri)) {
     return;
   }
-  if (size !== fileSize) {
+  if (fingerprintOf(await vscode.workspace.fs.readFile(uri)) !== fingerprint) {
     // There would be no way back to what somebody has made of it since
     throw new FileOperationError(
       `${relativePath} is not the file that was saved`,

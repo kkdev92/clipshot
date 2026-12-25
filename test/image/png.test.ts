@@ -6,7 +6,12 @@ import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { crc32 } from 'zlib';
 import { PNG_SIGNATURE } from '../../src/core/constants';
-import { isFastCompressedPng, readPngDimensions, stripPng } from '../../src/image/png';
+import {
+  isFastCompressedPng,
+  pngWithoutMetadata,
+  readPngDimensions,
+  stripPng,
+} from '../../src/image/png';
 import {
   PARTIAL_PNG_HEADER,
   VALID_JPEG_BUFFER,
@@ -102,6 +107,28 @@ describe('stripPng', () => {
     ['a chunk a viewer must know, and this does not', pngWith(chunk('XYZz'))],
   ])('leaves %s to a decoder', (_name, data) => {
     expect(stripPng(data)).toBeNull();
+  });
+});
+
+describe('pngWithoutMetadata', () => {
+  it('leaves it out of an image that is too large to be taken as it is', async () => {
+    const wide = await sharp({
+      create: { width: 16_385, height: 1, channels: 3, background: '#3366cc' },
+    })
+      .withExif({ IFD0: { Copyright: 'somebody' } })
+      .png()
+      .toBuffer();
+    expect(typesIn(wide)).toContain('eXIf');
+    expect(stripPng(wide)).toBeNull();
+
+    const stripped = pngWithoutMetadata(wide)!;
+
+    expect(typesIn(stripped)).not.toContain('eXIf');
+    expect(await sharp(stripped).metadata()).toMatchObject({ width: 16_385, height: 1 });
+  });
+
+  it('has nothing to say about another format', () => {
+    expect(pngWithoutMetadata(VALID_JPEG_BUFFER)).toBeNull();
   });
 });
 

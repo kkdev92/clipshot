@@ -18,9 +18,11 @@ import { LIMITS } from '../core/constants';
 import { ImageProcessingError, FileSizeLimitError, toErrorFields } from '../core/errors';
 import { detectImageFormat, type DetectedFormat } from './image-format';
 import { toImageFile } from './image-file';
+import { fingerprintOf } from './fingerprint';
 import { PathGenerator } from './path-generator';
 import { FileWriter } from './file-writer';
-import { isFastCompressedPng, readPngDimensions, stripPng } from './png';
+import { jpegWithoutMetadata } from './jpeg';
+import { isFastCompressedPng, pngWithoutMetadata, readPngDimensions, stripPng } from './png';
 import { writeRemoteFile } from './remote-file';
 import { documentVariables, resolveDirectory, timeVariables } from './variables';
 
@@ -291,7 +293,13 @@ export class ImageProcessor {
       size: processedBuffer.length,
     });
 
-    return { ...file, fileSize: processedBuffer.length, format, dimensions };
+    return {
+      ...file,
+      fileSize: processedBuffer.length,
+      fingerprint: fingerprintOf(processedBuffer),
+      format,
+      dimensions,
+    };
   }
 
   /** @returns The address the image was written to */
@@ -520,8 +528,8 @@ export class ImageProcessor {
    * this method provides basic functionality:
    * - Validates the buffer contains a valid image
    * - Extracts PNG dimensions from header if possible
-   * - Passes through the original buffer without format conversion, in the
-   *   format it is in
+   * - Saves the image without format conversion, in the format it is in: a
+   *   file as it is, and a PNG or JPEG that came as data without its metadata
    *
    * Note: Format conversion and resize are NOT available in this mode, which
    * the caller has logged.
@@ -529,9 +537,9 @@ export class ImageProcessor {
    * @param buffer - Raw image data buffer
    * @param source - The format it is in
    * @param options - Processing options (format conversion/resize not supported)
-   * @returns Original buffer, extracted dimensions (if PNG), and its format
+   * @returns The image, extracted dimensions (if PNG), and its format
    * @throws ImageProcessingError if buffer is not a valid image, or not one
-   *   that can be saved as it is
+   *   that can be saved without decoding it
    */
   private processWithoutSharp(
     buffer: Buffer,
@@ -545,9 +553,8 @@ export class ImageProcessor {
       );
     }
 
-    // The buffer is returned as-is, so it is saved as the format it is in:
-    // named for the requested format, a PNG would sit behind a .jpeg extension
-    if (source === 'tiff' || source === 'bmp') {
+    const image = this.withoutDecoding(buffer, source, options);
+    if (source === 'tiff' || image === null) {
       throw new ImageProcessingError(
         `Sharp is not available, and the image is ${source.toUpperCase()}`,
         vscode.l10n.t(
@@ -555,11 +562,31 @@ export class ImageProcessor {
         )
       );
     }
+    // It is saved as the format it is in: named for the requested format, a PNG
+    // would sit behind a .jpeg extension
     if (source !== options.format) {
       this.logger?.warn(`Saving the image as ${source}: converting it to ${options.format} needs Sharp`);
     }
-    const png = source === 'png' ? stripPng(buffer) : null;
-    return { buffer, dimensions: readPngDimensions(buffer), ...png, format: source };
+    return { buffer: image, dimensions: readPngDimensions(buffer), format: source };
+  }
+
+  /** What is saved of an image as it is, or null when it has to be converted. */
+  private withoutDecoding(
+    buffer: Buffer,
+    source: DetectedFormat,
+    { isFile }: ImageProcessorOptions
+  ): Buffer | null {
+    if (isFile === true) {
+      return source === 'bmp' ? null : buffer;
+    }
+    switch (source) {
+      case 'png':
+        return pngWithoutMetadata(buffer);
+      case 'jpeg':
+        return jpegWithoutMetadata(buffer);
+      default:
+        return null;
+    }
   }
 
   /**

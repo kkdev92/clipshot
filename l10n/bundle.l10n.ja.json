@@ -33,6 +33,7 @@
   "Image too large ({0}MB > {1}MB)": "画像が大きすぎます（{0}MB、上限は {1}MB）",
   "Images deleted: {0}": "画像を {0} 枚削除しました",
   "Images in the trash now: {0}": "画像を {0} 枚ごみ箱に移しました",
+  "Images left alone, because they have been changed or mentioned since: {0}": "画像 {0} 枚は、一覧を出した後に変更されたか、ファイルに書かれたため、残しました",
   "Images that could not be deleted: {0}": "画像 {0} 枚は削除できませんでした",
   "Invalid configuration": "設定が正しくありません",
   "Invalid path": "パスが正しくありません",

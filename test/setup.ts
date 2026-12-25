@@ -13,7 +13,7 @@
 import { vi } from 'vitest';
 import { createVSCodeMock } from '@kkdev92/vscode-ext-kit/testing';
 import { addBasics } from './helpers/basics';
-import { addPasteApi } from './helpers/editor-paste';
+import { addPasteApi } from './helpers/paste-api';
 import { addUris } from './helpers/uri';
 
 vi.mock('vscode', () => addUris(addPasteApi(addBasics(createVSCodeMock(vi)))));

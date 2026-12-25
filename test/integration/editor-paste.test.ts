@@ -13,7 +13,7 @@ import sharp from 'sharp';
 import * as vscode from 'vscode';
 import { createMockLogger } from '@kkdev92/vscode-ext-kit/testing';
 import { ClipboardError } from '../../src/core/errors';
-import type { ExtensionConfig, PasteResult } from '../../src/core/types';
+import type { ExtensionConfig, PasteResult, PasteTrace } from '../../src/core/types';
 import { clearSequenceCache } from '../../src/image/path-generator';
 import { undoPaste } from '../../src/document/undo-paste';
 import { PasteHandler, type PasteOptions } from '../../src/keyboard/paste-handler';
@@ -62,6 +62,14 @@ describe('A paste into an editor', () => {
   let elsewhere: string;
   let config: ExtensionConfig;
   let readImageWithTool: ReturnType<typeof vi.fn>;
+  let handler: PasteHandler;
+  let traces: PasteTrace[];
+
+  async function handle(...args: Parameters<PasteHandler['handlePaste']>): Promise<PasteResult> {
+    const result = await handler.handlePaste(...args);
+    traces.push(...[result.trace].filter((trace) => trace !== undefined));
+    return result;
+  }
 
   interface Pasted {
     readonly result: PasteResult;
@@ -96,7 +104,7 @@ describe('A paste into an editor', () => {
       ...(lateBy !== undefined && { lateBy }),
     });
     vi.mocked(vscode.env.clipboard.readText).mockResolvedValue(content.text ?? '');
-    const result = await new PasteHandler().handlePaste(
+    const result = await handle(
       config,
       createMockLogger(vi),
       'editor',
@@ -124,6 +132,8 @@ describe('A paste into an editor', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     clearSequenceCache();
+    handler = new PasteHandler();
+    traces = [];
     const base = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'clipshot-editor-'));
     root = path.join(base, 'workspace');
     elsewhere = path.join(base, 'elsewhere');
@@ -145,7 +155,9 @@ describe('A paste into an editor', () => {
   });
 
   afterEach(async () => {
-    // A provider that stays would be asked on every paste of text
+    // Once nobody can take a paste back any more, nobody listens. A provider
+    // that stays would be asked on every paste of text
+    traces.forEach(({ places }) => places.dispose());
     for (const registrar of [
       vscode.languages.registerDocumentPasteEditProvider,
       vscode.workspace.onDidChangeTextDocument,
@@ -546,7 +558,7 @@ describe('A paste into an editor', () => {
         }
       }) as never);
 
-      const result = await new PasteHandler().handlePaste(config, createMockLogger(vi), 'editor', {
+      const result = await handle(config, createMockLogger(vi), 'editor', {
         whenNoImage: 'preview',
       });
 
@@ -587,7 +599,7 @@ describe('A paste into an editor', () => {
     it('says what was in the place of the text', async () => {
       const place = at('See |the overview|.');
 
-      const { result, log } = await paste(screenshot(await createImage('png')), place);
+      const { result } = await paste(screenshot(await createImage('png')), place);
 
       expect(result.trace).toMatchObject({
         document: place.document.uri,
@@ -595,7 +607,7 @@ describe('A paste into an editor', () => {
         replaced: ['the overview'],
       });
 
-      place.document.setText(`See ${log.inserted[0]}.`);
+      expect(place.document.getText()).toBe('See ![the overview](./.clipshot/shot_001.png).');
       expect(await undoPaste(result.trace!, vi.fn())).toBeUndefined();
       expect(place.document.getText()).toBe('See the overview.');
       expect(await savedNames()).toEqual([]);
@@ -608,6 +620,8 @@ describe('A paste into an editor', () => {
       const { result } = await paste(screenshot(await createImage('png')), { document, ranges });
 
       expect(result.trace?.replaced).toEqual(['one', 'two']);
+      expect(await undoPaste(result.trace!, vi.fn())).toBeUndefined();
+      expect(document.getText()).toBe('one two');
     });
 
     it('goes by the cursor of later when VS Code gives the paste up', async () => {
@@ -623,6 +637,8 @@ describe('A paste into an editor', () => {
       });
 
       expect(result).toMatchObject({ destination: 'editor', trace: { replaced: ['two'] } });
+      expect(await undoPaste(result.trace!, vi.fn())).toBeUndefined();
+      expect(document.getText()).toBe('one two');
     });
 
     it('has nothing to take back where nothing was saved, or no document has the text', async () => {
@@ -748,7 +764,7 @@ describe('A paste into an editor', () => {
           start();
           await new Promise((resolve) => setTimeout(resolve, 20));
         },
-        handle: () => new PasteHandler().handlePaste(config, logger, 'editor'),
+        handle: () => handle(config, logger, 'editor'),
       };
     }
 
@@ -901,6 +917,42 @@ describe('A paste into an editor', () => {
 
         expect(log.inserted).toEqual(['copied since']);
       });
+
+      // It goes into whichever document has the cursor by then
+      it.each([
+        ['has not been answered', true],
+        ['is over', false],
+      ])('keeps it out of the next paste when that %s', async (_case, isBefore) => {
+        await (await press(screenshot(image))).handle();
+        const log = await installEditorPaste({
+          content: screenshot(image),
+          document: createDocument(fileUri(path.join(root, 'other.md')), 'markdown'),
+        });
+        const execute = vi.mocked(vscode.commands.executeCommand).getMockImplementation()!;
+        const arrive = (): Promise<unknown> => Promise.resolve(execute(PASTE));
+        vi.mocked(vscode.commands.executeCommand).mockImplementation((async (
+          command: string,
+          ...args: unknown[]
+        ) => {
+          if (isBefore) {
+            await arrive();
+          }
+          return execute(command, ...args);
+        }) as never);
+
+        const result = await handle(config, createMockLogger(vi), 'editor');
+        if (!isBefore) {
+          await arrive();
+        }
+
+        expect(log.inserted).toEqual(['![shot_002.png](./.clipshot/shot_002.png)']);
+        expect(result).toMatchObject({ success: true, destination: 'editor' });
+        expect(await savedNames()).toEqual(['shot_001.png', 'shot_002.png']);
+
+        // The next one is an ordinary paste of the user's own
+        await execute(PASTE);
+        expect(log.inserted).toEqual([expect.any(String), OWN_IMAGE_PASTE]);
+      });
     });
   });
 
@@ -932,7 +984,7 @@ describe('A paste into an editor', () => {
       // The clock stands still, so a wait would never end
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
-        const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+        const result = await handle(config, createMockLogger(vi));
 
         expect(result).toEqual({ success: true });
         expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith(PASTE);
@@ -959,7 +1011,7 @@ describe('A paste into an editor', () => {
       });
       vi.mocked(vscode.commands.executeCommand).mockRejectedValue(new Error('no such command'));
 
-      const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+      const result = await handle(config, createMockLogger(vi));
 
       expect(result).toMatchObject({ success: true, destination: 'clipboard' });
     });
@@ -981,7 +1033,7 @@ describe('A paste into an editor', () => {
         await running;
       }) as never);
 
-      const result = await new PasteHandler().handlePaste(config, createMockLogger(vi));
+      const result = await handle(config, createMockLogger(vi));
 
       expect(log.inserted).toEqual([OWN_IMAGE_PASTE, '![shot_001.png](./.clipshot/shot_001.png)']);
       expect(result).toMatchObject({ success: true, destination: 'editor' });

@@ -35,6 +35,7 @@ import {
   type Insertion,
   type MeasuredImage,
 } from '../document/insert-text';
+import { TextPlaces } from '../document/text-places';
 import { findClipboardImages, type ClipboardImage } from '../editor/clipboard-images';
 import {
   canPasteThroughEditor,
@@ -113,6 +114,9 @@ interface PastedImages extends Insertion {
 /** Where in a document a text goes. */
 type Target = Pick<PasteTrace, 'document' | 'replaced'>;
 
+/** The same, once it is known which text that is. */
+type FollowedTarget = Target & Pick<PasteTrace, 'places'>;
+
 function targetIn(document: vscode.TextDocument, ranges: readonly vscode.Range[]): Target {
   return {
     document: document.uri,
@@ -122,9 +126,14 @@ function targetIn(document: vscode.TextDocument, ranges: readonly vscode.Range[]
   };
 }
 
+/** @param text - The text that is put there right after this */
+function follow(target: Target, text: string): FollowedTarget {
+  return { ...target, places: new TextPlaces(target.document, text) };
+}
+
 /** The images of a paste that VS Code runs, and where it puts their text. */
 interface AnsweredPaste extends PastedImages {
-  readonly target: Target;
+  readonly target: FollowedTarget;
 }
 
 function once<T>(work: () => Promise<T>): () => Promise<T> {
@@ -255,12 +264,12 @@ export class PasteHandler {
 
   private async executePaste(request: PasteRequest): Promise<PasteResult> {
     const { config, logger, surface } = request;
-    this.editorPaste?.dispose();
 
     // The keybindings leave the shortcut to VS Code then. The Command Palette
     // and a keybinding of the user's own still get here.
     if (!config.enabled) {
       logger.debug('Extension is disabled');
+      this.editorPaste?.dispose();
       return this.pasteWithoutImage(request, vscode.l10n.t('Extension disabled'));
     }
 
@@ -288,7 +297,8 @@ export class PasteHandler {
     const started = Date.now();
     const paste = new EditorPaste<AnsweredPaste>(
       (handover) => this.answerPaste(handover, request),
-      logger
+      logger,
+      this.editorPaste
     );
     this.editorPaste = paste;
 
@@ -325,6 +335,7 @@ export class PasteHandler {
     }
     // Typing or moving the cursor ends a paste of VS Code. The image is saved,
     // and its reference goes where the cursor is now.
+    answer.target.places.dispose();
     const editor = [vscode.window.activeTextEditor, ...vscode.window.visibleTextEditors].find(
       (candidate) => candidate?.document === document
     );
@@ -380,7 +391,7 @@ export class PasteHandler {
       throw failures[0];
     }
     const insertion = await this.refer(files, config, document, ranges);
-    return { saved, linked, failures, ...insertion, target };
+    return { saved, linked, failures, ...insertion, target: follow(target, insertion.text) };
   }
 
   /** The text for images in a document, or for a terminal or a panel without one. */
@@ -560,9 +571,13 @@ export class PasteHandler {
   private succeed(
     images: PastedImages,
     destination: PasteDestination,
-    target?: Target
+    target?: FollowedTarget
   ): PasteResult {
     const [failure] = images.failures;
+    const isUndoable = target !== undefined && images.saved.length > 0;
+    if (!isUndoable) {
+      target?.places.dispose();
+    }
     return {
       success: true,
       saved: images.saved,
@@ -572,10 +587,7 @@ export class PasteHandler {
       ...(failure !== undefined && {
         skipped: { count: images.failures.length, reason: getUserErrorMessage(failure) },
       }),
-      ...(target !== undefined &&
-        images.saved.length > 0 && {
-          trace: { ...target, text: images.text, saved: images.saved },
-        }),
+      ...(isUndoable && { trace: { ...target, text: images.text, saved: images.saved } }),
     };
   }
 
@@ -675,14 +687,15 @@ export class PasteHandler {
   private async insertText(
     { text, snippet }: Insertion,
     editor?: vscode.TextEditor
-  ): Promise<Target | undefined> {
+  ): Promise<FollowedTarget | undefined> {
     if (!editor) {
       return undefined;
     }
 
+    const target = follow(targetIn(editor.document, editor.selections), text);
+    let isInserted = false;
     try {
       const { version } = editor.document;
-      const target = targetIn(editor.document, editor.selections);
       const success =
         snippet !== undefined
           ? await editor.insertSnippet(snippet, editor.selections)
@@ -699,9 +712,14 @@ export class PasteHandler {
             });
 
       // A read-only editor reports success as well, and stays as it was
-      return success && editor.document.version !== version ? target : undefined;
+      isInserted = success && editor.document.version !== version;
+      return isInserted ? target : undefined;
     } catch {
       return undefined;
+    } finally {
+      if (!isInserted) {
+        target.places.dispose();
+      }
     }
   }
 

@@ -27,14 +27,21 @@ export interface PasteTarget {
  */
 export function folderFor({ document, terminal }: PasteTarget): vscode.Uri | undefined {
   const file = savedFileOf(document);
-  const first = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const first = folders[0]?.uri;
   if (first === undefined) {
     return file !== undefined && FILE_SCHEMES.has(file.scheme)
       ? vscode.Uri.joinPath(file, '..')
       : undefined;
   }
-  const place = file ?? shellFolder(terminal, first);
-  return (place && vscode.workspace.getWorkspaceFolder(place)?.uri) ?? first;
+  // Whether the shell is in a folder can only be told next to that one: the
+  // folders can be on a drive, on a network share, or on another machine
+  const places =
+    file === undefined ? folders.map(({ uri }) => shellFolder(terminal, uri)) : [file];
+  const holding = places
+    .map((place) => place && vscode.workspace.getWorkspaceFolder(place))
+    .find((folder) => folder !== undefined);
+  return holding?.uri ?? first;
 }
 
 /** What the settings are read for: that folder, and the language of the document. */

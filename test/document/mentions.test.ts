@@ -37,6 +37,18 @@ describe('MentionSearch', () => {
     ['a number that is no letter', '<img src="&#9999999;a.png">', 'a.png'],
     ['a percent sign in the name', '![x](a%2520b.png)', 'a%20b.png'],
     ['a percent sign as it is', 'open a%20b.png', 'a%20b.png'],
+    ['an entity with a name', '<img src="./O&apos;Brien.png">', "O'Brien.png"],
+    ['an entity for a letter', '<img src="./caf&eacute;.png">', 'caf\u00e9.png'],
+    ['an entity for a capital letter', '<img src="./&Eacute;t&eacute;.png">', '\u00c9t\u00e9.png'],
+    ['several of them in a row', '<img src="./a&lpar;&copy;&rpar;.png">', 'a(\u00a9).png'],
+    ['an entity for a character of two parts', '<img src="./a&ThickSpace;b.png">', 'a\u205f\u200ab.png'],
+    ['entities for the dot and the underscore', '<img src="./shot&lowbar;001&period;png">', 'shot_001.png'],
+    ['an entity for a percent sign', '<img src="./a&percnt;20b.png">', 'a b.png'],
+    ['an entity in an encoded link', '![x](./my%20shot&#32;%281%29.png)', 'my shot (1).png'],
+    ['a string of JSON with a link in it', String.raw`"![x](my\u002520shot.png)"`, 'my shot.png'],
+    ['a name that looks like an entity, encoded', '![x](./a%26amp;b.png)', 'a&amp;b.png'],
+    ['a name that looks like a number, encoded', '![x](./x%26#65;.png)', 'x&#65;.png'],
+    ['a name that looks encoded, with an escaped space', String.raw`.. image:: kitten\ %20dog.png`, 'kitten %20dog.png'],
     ['LaTeX, which adds the extension', '\\includegraphics[width=2cm]{figs/shot_001}', 'shot_001.png'],
     ['two ways to write a letter', '![x](caf\u0065\u0301.png)', 'caf\u00e9.png'],
   ])('finds a name in %s', (_case, text, name) => {
@@ -49,6 +61,9 @@ describe('MentionSearch', () => {
     ['has another extension', '![x](shot_001.jpg)', 'shot_001.png'],
     ['is only there without its extension', 'See shot_001', 'shot_001.png'],
     ['is not there', '', 'shot_001.png'],
+    ['has other letters around an entity', '<img src="./a&eacute;b.png">', 'a\u00e9c.png'],
+    ['has more in the place of an entity', '<img src="./a&eacute;b.png">', 'a123b.png'],
+    ['only ends like one with an entity', '<img src="./&eacute;-shot_001.png">', 'shot_001.png'],
   ])('does not find a name that %s', (_case, text, name) => {
     expect(mentions(text, name)).toEqual([]);
   });
@@ -82,6 +97,9 @@ describe('MentionSearch', () => {
     ['of extensions', '.png'.repeat(100_000)],
     ['of escapes', '%20'.repeat(33_000)],
     ['of numbers', '&#'.repeat(50_000)],
+    ['of entities', '&eacute;'.repeat(12_000)],
+    ['of names with entities', '&eacute;a&eacute;.png'.repeat(5_000)],
+    ['of all the escapes', String.raw`%20&eacute;\u0041\\\n&#65;.png`.repeat(4_000)],
     ['of backslashes', '\\'.repeat(100_000)],
     ['of braces', `\\include${'{'.repeat(100_000)}`],
   ])('is quick with a long line %s', (_case, text) => {

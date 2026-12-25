@@ -130,11 +130,45 @@ async function choose(
   return chosen?.map(({ value }) => value);
 }
 
-async function remove(
-  { context, logger }: CleanUpOptions,
+/**
+ * The ones among the images that still are what the list has said
+ *
+ * It can have been open for a while. An image that has been replaced since is
+ * one that nobody has chosen, and one that a file mentions now is in use.
+ */
+async function stillUnused(
+  options: CleanUpOptions,
   images: readonly UnusedImage[],
   tell: (message: string) => void
+): Promise<readonly UnusedImage[]> {
+  const result = await search(options);
+  if (result === undefined) {
+    // Called off
+    return [];
+  }
+  const now = new Map(result.unused.map((image) => [image.uri.toString(), image]));
+  const same = images.filter(({ uri, size, modified }) => {
+    const found = now.get(uri.toString());
+    return found?.size === size && found.modified === modified;
+  });
+  if (same.length < images.length) {
+    tell(
+      vscode.l10n.t(
+        'Images left alone, because they have been changed or mentioned since: {0}',
+        images.length - same.length
+      )
+    );
+  }
+  return same;
+}
+
+async function remove(
+  options: CleanUpOptions,
+  chosen: readonly UnusedImage[],
+  tell: (message: string) => void
 ): Promise<void> {
+  const { context, logger } = options;
+  const images = await stillUnused(options, chosen, tell);
   let removed = 0;
   const left: UnusedImage[] = [];
   for (const image of images) {
@@ -160,8 +194,10 @@ async function remove(
   if (!isWanted) {
     return;
   }
+  // The question can have been open for as long as the list
+  const doomed = await stillUnused(options, left, tell);
   const failed: UnusedImage[] = [];
-  for (const image of left) {
+  for (const image of doomed) {
     try {
       await vscode.workspace.fs.delete(image.uri);
     } catch (error) {
@@ -169,8 +205,8 @@ async function remove(
       failed.push(image);
     }
   }
-  if (failed.length < left.length) {
-    tell(vscode.l10n.t('Images deleted: {0}', left.length - failed.length));
+  if (failed.length < doomed.length) {
+    tell(vscode.l10n.t('Images deleted: {0}', doomed.length - failed.length));
   }
   if (failed.length > 0) {
     context.notify.warn(

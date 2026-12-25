@@ -117,15 +117,31 @@ export class EditorPaste<Answer extends Insertion> implements vscode.Disposable 
   private isWithoutText = false;
   /** The image comes from somewhere else. */
   private isReplaced = false;
+  /**
+   * The pastes that have not come and are not wanted any more, in their order,
+   * each as the time until which it is kept out
+   *
+   * There was no text with any of them: a paste with one is waited for, or
+   * takes its place.
+   */
+  private strays: readonly number[];
+  /** Whoever pasted is done, and only keeps out what still comes. */
+  private isReleased = false;
 
   /**
    * @param answerWith - Turns the clipboard into the text to insert. VS Code
    *   shows that a paste is running until it is done
+   * @param previous - The paste before this one, which can still come. It comes
+   *   first then, into whichever editor has the cursor by now
    */
   constructor(
     private readonly answerWith: (handover: Handover) => Promise<Answer | undefined>,
-    private readonly logger: Logger
+    private readonly logger: Logger,
+    previous?: EditorPaste<Answer>
   ) {
+    // Both would be asked about whatever comes, and only one can answer
+    this.strays = previous?.strays ?? [];
+    previous?.dispose();
     this.registrations = [
       vscode.languages.registerDocumentPasteEditProvider(
         EVERY_DOCUMENT,
@@ -196,8 +212,14 @@ export class EditorPaste<Answer extends Insertion> implements vscode.Disposable 
 
   /** Stops listening, as soon as there is no paste left to keep out. */
   release(): void {
+    this.isReleased = true;
+    const now = Date.now();
     if (this.asked === undefined && this.canCome) {
-      setTimeout(() => this.dispose(), STRAY_PASTE_MS);
+      this.strays = [...this.strays, now + STRAY_PASTE_MS];
+    }
+    const last = this.strays.at(-1) ?? 0;
+    if (last > now) {
+      setTimeout(() => this.dispose(), last - now);
     } else {
       this.dispose();
     }
@@ -215,8 +237,12 @@ export class EditorPaste<Answer extends Insertion> implements vscode.Disposable 
     isLate: boolean
   ): Promise<vscode.DocumentPasteEdit[] | undefined> {
     const { document, clipboard } = handover;
-    const hasOtherText = this.isWithoutText && clipboard.get('text/plain') !== undefined;
-    if (isLate && (this.asked !== undefined || hasOtherText)) {
+    const hasText = clipboard.get('text/plain') !== undefined;
+    if (isLate && !hasText && this.takeStray()) {
+      return [this.editOf({ text: '' })];
+    }
+    const isTaken = this.asked !== undefined || this.isReleased;
+    if (isLate && (isTaken || (this.isWithoutText && hasText))) {
       // An ordinary paste that happens to fall into the same moment
       return undefined;
     }
@@ -227,11 +253,20 @@ export class EditorPaste<Answer extends Insertion> implements vscode.Disposable 
     };
     this.onAsked();
     // A failure is for the caller to report; to VS Code it is an empty paste
-    const { text, snippet }: Insertion = (await this.asked.answer.catch(() => undefined)) ?? {
-      text: '',
-    };
-    this.expected = { document, line: text.split('\n').find((line) => line !== '') ?? '' };
-    return [new vscode.DocumentPasteEdit(snippet ?? text, vscode.l10n.t('Paste image'), this.kind)];
+    const insertion: Insertion = (await this.asked.answer.catch(() => undefined)) ?? { text: '' };
+    this.expected = { document, line: insertion.text.split('\n').find((line) => line !== '') ?? '' };
+    return [this.editOf(insertion)];
+  }
+
+  /** @returns whether what has come is a paste that is not wanted any more */
+  private takeStray(): boolean {
+    const [stray, ...others] = this.strays.filter((until) => until > Date.now());
+    this.strays = others;
+    return stray !== undefined;
+  }
+
+  private editOf({ text, snippet }: Insertion): vscode.DocumentPasteEdit {
+    return new vscode.DocumentPasteEdit(snippet ?? text, vscode.l10n.t('Paste image'), this.kind);
   }
 
   /** Only one line counts, because the lines can be indented on the way. */

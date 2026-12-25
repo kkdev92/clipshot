@@ -381,6 +381,7 @@ describe('extension', () => {
       fileName: 'image_001.png',
       format: 'png' as const,
       fileSize: 2 * 1024 * 1024,
+      fingerprint: '',
       dimensions: { width: 800, height: 600 },
     };
 
@@ -597,10 +598,12 @@ describe('extension', () => {
     });
 
     describe('that saved an image for a document', () => {
+      const places = { dispose: vi.fn() };
       const trace = {
         document: fileUri('/workspace/a.md'),
         text: '![image_001.png](./.clipshot/image_001.png)',
         replaced: [''],
+        places: places as never,
         saved: [image],
       };
       let undoPaste: ReturnType<typeof vi.fn<typeof import('../src/document/undo-paste').undoPaste>>;
@@ -620,6 +623,21 @@ describe('extension', () => {
       beforeEach(async () => {
         undoPaste = vi.mocked((await import('../src/document/undo-paste')).undoPaste);
         undoPaste.mockResolvedValue(undefined);
+        places.dispose.mockClear();
+      });
+
+      it('follows the text for as long as it can be taken back', async () => {
+        vi.mocked(vscode.workspace.getConfiguration).mockClear();
+        undoPaste.mockImplementation(() => {
+          expect(places.dispose).not.toHaveBeenCalled();
+          return Promise.resolve(undefined);
+        });
+
+        await pasteAndPress('Undo');
+        expect(places.dispose).toHaveBeenCalledTimes(1);
+
+        await pasteAndPress('something else');
+        expect(places.dispose).toHaveBeenCalledTimes(2);
       });
 
       it('offers to take it back', async () => {

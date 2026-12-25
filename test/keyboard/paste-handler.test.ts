@@ -110,6 +110,7 @@ function createMockProcessedImage(): ProcessedImage {
     fileName: 'image_001.png',
     format: 'png',
     fileSize: 1024,
+    fingerprint: '',
     dimensions: { width: 100, height: 100 },
   };
 }

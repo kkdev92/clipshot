@@ -100,8 +100,6 @@ export function readPngDimensions(buffer: Buffer): ImageDimensions | null {
 /**
  * The same image without its metadata, ready to be saved as it is
  *
- * The compressed pixels are copied, not touched.
- *
  * @param buffer - Image data
  * @returns The image, or null when it is not a PNG that can be taken as it is:
  *   it is damaged, too large, or holds a chunk that a decoder must understand
@@ -109,10 +107,20 @@ export function readPngDimensions(buffer: Buffer): ImageDimensions | null {
  */
 export function stripPng(buffer: Buffer): StrippedPng | null {
   const dimensions = readPngDimensions(buffer);
-  if (dimensions === null) {
-    return null;
-  }
-  const chunks = readChunks(buffer);
+  const stripped = dimensions && pngWithoutMetadata(buffer);
+  return stripped && { buffer: stripped, dimensions };
+}
+
+/**
+ * A PNG without its metadata, however large the image is
+ *
+ * The compressed pixels are copied, not touched.
+ *
+ * @returns null when the file is damaged, or holds a chunk that a decoder must
+ *   understand and this function does not
+ */
+export function pngWithoutMetadata(buffer: Buffer): Buffer | null {
+  const chunks = isPng(buffer) ? readChunks(buffer) : null;
   if (chunks === null || chunks[0]?.type !== 'IHDR' || !chunks.some((chunk) => chunk.type === 'IDAT')) {
     return null;
   }
@@ -124,15 +132,12 @@ export function stripPng(buffer: Buffer): StrippedPng | null {
   const kept = chunks.filter((chunk) => KEPT_CHUNKS.has(chunk.type));
   const last = chunks[chunks.length - 1];
   if (kept.length === chunks.length && last?.end === buffer.length) {
-    return { buffer, dimensions };
+    return buffer;
   }
-  return {
-    buffer: Buffer.concat([
-      PNG_SIGNATURE,
-      ...kept.map((chunk) => buffer.subarray(chunk.start, chunk.end)),
-    ]),
-    dimensions,
-  };
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    ...kept.map((chunk) => buffer.subarray(chunk.start, chunk.end)),
+  ]);
 }
 
 /**

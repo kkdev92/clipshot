@@ -41,6 +41,25 @@ describe('folderFor', () => {
     expect(folderFor({ document })?.fsPath).toBe('/web');
   });
 
+  it.each([
+    ['on a share, behind one on a drive', ['file:///c%3A/web', 'file://server/team/wiki']],
+    ['on a drive, behind one on a share', ['file://server/team/wiki', 'file:///d%3A/api']],
+  ])('finds the folder of a shell %s', (_case, folders) => {
+    const entries = folders.map((address, index) => {
+      const [, authority = '', path = ''] = /^file:\/\/([^/]*)(.*)$/.exec(address) ?? [];
+      return { uri: { ...fileUri('/'), authority, path: decodeURIComponent(path) }, name: '', index };
+    });
+    Object.assign(vscode.workspace, { workspaceFolders: entries });
+    vi.mocked(vscode.workspace.getWorkspaceFolder).mockImplementation((uri) =>
+      entries.find((entry) => uri.authority === entry.uri.authority && uri.path.startsWith(entry.uri.path)) as never
+    );
+    const { uri } = entries[1]!;
+    const cwd = { ...uri, path: `${uri.path}/src` };
+    const terminal = { state: {}, shellIntegration: { cwd } } as unknown as vscode.Terminal;
+
+    expect(folderFor({ terminal })).toBe(uri);
+  });
+
   it('finds the folder of a shell on the machine of a remote window', () => {
     openRemoteWorkspace('/srv/app');
     const second = { uri: remoteUri('/srv/api'), name: 'api', index: 1 };
