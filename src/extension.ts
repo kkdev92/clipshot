@@ -194,6 +194,8 @@ async function offerUndo(
       ),
       UNATTENDED
     );
+  } finally {
+    trace.places.dispose();
   }
 }
 
@@ -237,6 +239,8 @@ export const clipshot = defineModule('clipshot', (module): undefined => {
           } else {
             void offerUndo(context, plainText(message), result.trace, logger);
           }
+        } else {
+          result.trace?.places.dispose();
         }
         if (result.skipped !== undefined && wants(config.notifications.level, 'error')) {
           const { count, reason } = result.skipped;

@@ -70,6 +70,13 @@ want, and what a paste leaves behind can be cleaned up.**
   another program has it open. It used to act as if there were no image.
 - A paste into an editor waits some seconds for a program that has the clipboard
   open. It used to end with `Failed to process image`.
+- A paste that VS Code is late with no longer goes into the document of the next
+  one. That could leave a second copy of the image next to the document, with a
+  reference of its own.
+- Where the bundled `sharp` binary does not load, a JPEG image, and a PNG image
+  of more than 16,384 pixels in width or height, are saved without their metadata
+  as well. Pictures in other formats, such as WebP, are refused there, unless they
+  are files.
 - The texts of the LGPL and the GPL, which apply to the image library that
   ClipShot comes with, are in the package. It only had links to them.
 

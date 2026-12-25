@@ -10,6 +10,7 @@
 
 import { vi } from 'vitest';
 import type * as vscodeTypes from 'vscode';
+import { listeningTo, replaceIn, textOf, type TestDocument } from './document';
 
 /** A picture or a file on the clipboard. */
 export interface ClipboardFile {
@@ -27,65 +28,6 @@ export interface ClipboardContent {
   /** Addresses, the way the Explorer view of VS Code copies files. */
   readonly uriList?: readonly string[];
   readonly files?: readonly ClipboardFile[];
-}
-
-/** The part of `SnippetString` that the extension uses. */
-class SnippetString {
-  value = '';
-  private stops = 0;
-
-  appendText(text: string): this {
-    this.value += escapeSnippet(text);
-    return this;
-  }
-
-  appendPlaceholder(text: string): this {
-    this.stops += 1;
-    this.value += `\${${String(this.stops)}:${escapeSnippet(text)}}`;
-    return this;
-  }
-}
-
-function escapeSnippet(text: string): string {
-  return text.replace(/[$}\\]/g, '\\$&');
-}
-
-/** What is in the document once a snippet has been inserted. */
-function textOf(insertText: string | vscodeTypes.SnippetString): string {
-  return typeof insertText === 'string'
-    ? insertText
-    : insertText.value
-        .replace(/\$\{\d+:((?:\\.|[^\\}])*)\}/g, '$1')
-        .replace(/\\([$}\\])/g, '$1');
-}
-
-/** What the mock of `vscode` needs besides what the kit puts there. */
-export function addPasteApi<T extends object>(vscode: T): T {
-  class DocumentDropOrPasteEditKind {
-    static readonly Empty = new DocumentDropOrPasteEditKind('');
-    constructor(readonly value: string) {}
-    append(...parts: string[]): DocumentDropOrPasteEditKind {
-      return new DocumentDropOrPasteEditKind([this.value, ...parts].filter(Boolean).join('.'));
-    }
-  }
-  class DocumentPasteEdit {
-    constructor(
-      readonly insertText: string | SnippetString,
-      readonly title: string,
-      readonly kind: DocumentDropOrPasteEditKind
-    ) {}
-  }
-  const mock = vscode as { languages: object; workspace: object };
-  Object.assign(mock.languages, {
-    registerDocumentPasteEditProvider: vi.fn(() => ({ dispose: vi.fn() })),
-  });
-  Object.assign(mock.workspace, { notebookDocuments: [] });
-  return Object.assign(vscode, {
-    SnippetString,
-    DocumentDropOrPasteEditKind,
-    DocumentPasteEdit,
-    DocumentPasteTriggerKind: { Automatic: 0, PasteAs: 1 },
-  });
 }
 
 /** What VS Code hands to a paste provider, until `isOver`. */
@@ -182,21 +124,9 @@ export async function installEditorPaste({
   const cursors = ranges ?? [new vscode.Range(0, 0, 0, 0)];
   const log: EditorPasteLog = { inserted: [], commands: [] };
 
-  const live = <A extends unknown[]>(registrar: (...args: never[]) => vscodeTypes.Disposable): A[] => {
-    const { calls, results } = vi.mocked(registrar).mock;
-    return (calls as unknown as A[]).filter((_call, index) => {
-      const { dispose } = results[index]?.value as { dispose: ReturnType<typeof vi.fn> };
-      return dispose.mock.calls.length === 0;
-    });
-  };
-
   const insert = (text: string): void => {
     log.inserted.push(text);
-    for (const [listener] of live<[(event: unknown) => void]>(
-      vscode.workspace.onDidChangeTextDocument
-    )) {
-      listener({ document, contentChanges: [{ text }] });
-    }
+    replaceIn(document as TestDocument, cursors, text);
   };
 
   const ordinaryPaste = async (): Promise<void> => {
@@ -205,7 +135,7 @@ export async function installEditorPaste({
     }
     const isMarkdown = document.languageId === 'markdown';
     const own = content.text ?? (isMarkdown && content.files !== undefined ? OWN_IMAGE_PASTE : '');
-    const [registration] = live<Registration>(vscode.languages.registerDocumentPasteEditProvider);
+    const [registration] = listeningTo<Registration>(vscode.languages.registerDocumentPasteEditProvider);
     const answer = registration?.[1].provideDocumentPasteEdits?.(
       document,
       cursors,
@@ -237,7 +167,7 @@ export async function installEditorPaste({
       void lateBy.then(ordinaryPaste);
       return;
     }
-    const provider = live<Registration>(vscode.languages.registerDocumentPasteEditProvider).find(
+    const provider = listeningTo<Registration>(vscode.languages.registerDocumentPasteEditProvider).find(
       ([, , metadata]) => metadata.providedPasteEditKinds.some((provided) => provided.value === kind)
     )?.[1];
     if (provider?.provideDocumentPasteEdits === undefined) {

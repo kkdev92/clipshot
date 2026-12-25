@@ -5,17 +5,26 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as vscode from 'vscode';
 import type { PasteTrace, ProcessedImage } from '../../src/core/types';
+import { TextPlaces } from '../../src/document/text-places';
 import { undoPaste } from '../../src/document/undo-paste';
+import { fingerprintOf } from '../../src/image/fingerprint';
 import { toImageFile } from '../../src/image/image-file';
-import { createDocument, openDocuments, type TestDocument } from '../helpers/document';
+import { change, createDocument, openDocuments, type TestDocument } from '../helpers/document';
 import { fileUri, remoteUri } from '../helpers/uri';
 
 const FOLDER = fileUri('/workspace');
 const DOCUMENT = fileUri('/workspace/docs/a.md');
 
+const SAVED = Buffer.from('what was saved');
+
 function savedAs(name: string): ProcessedImage {
-  const image = toImageFile(fileUri(`/workspace/.clipshot/${name}`), FOLDER);
-  return { ...image, fileSize: 100, format: 'png', dimensions: null };
+  return {
+    ...toImageFile(fileUri(`/workspace/.clipshot/${name}`), FOLDER),
+    fileSize: SAVED.length,
+    fingerprint: fingerprintOf(SAVED),
+    format: 'png',
+    dimensions: null,
+  };
 }
 
 function linkTo(name: string): string {
@@ -25,16 +34,45 @@ function linkTo(name: string): string {
 describe('undoPaste', () => {
   const ask = vi.fn<(question: string, yes: string) => Promise<boolean>>();
   const stat = vi.fn();
+  const readFile = vi.fn();
   const remove = vi.fn();
 
+  /** A paste that nobody has followed, by default. */
   function traceOf(changes: Partial<PasteTrace> = {}): PasteTrace {
+    const text = changes.text ?? linkTo('shot.png');
     return {
       document: DOCUMENT,
-      text: linkTo('shot.png'),
+      text,
       replaced: [''],
+      places: new TextPlaces(DOCUMENT, text),
       saved: [savedAs('shot.png')],
       ...changes,
     };
+  }
+
+  /** Paste an image into a document, over what is between `|` and `|`. */
+  function paste(marked: string, text = linkTo('shot.png')): { document: TestDocument; trace: PasteTrace } {
+    const parts = marked.split('|');
+    const document = open(parts.join(''));
+    const selected = parts.filter((_part, index) => index % 2 === 1);
+    const trace = traceOf({ text, replaced: selected });
+    let start = 0;
+    change(
+      document,
+      ...parts.flatMap((part, index): [number, number, string][] => {
+        const from = start;
+        start += part.length;
+        return index % 2 === 1 ? [[from, start, text]] : [];
+      })
+    );
+    return { document, trace };
+  }
+
+  /** Type something else in the place of a text that is there once. */
+  function type(document: TestDocument, from: string, to: string): void {
+    const start = document.getText().indexOf(from);
+    expect(start).toBeGreaterThanOrEqual(0);
+    change(document, [start, start + from.length, to]);
   }
 
   function open(text: string): TestDocument {
@@ -54,9 +92,10 @@ describe('undoPaste', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ask.mockResolvedValue(false);
-    stat.mockResolvedValue({ size: 100 });
+    stat.mockResolvedValue({ size: SAVED.length });
+    readFile.mockResolvedValue(SAVED);
     remove.mockResolvedValue(undefined);
-    Object.assign(vscode.workspace.fs, { stat, delete: remove });
+    Object.assign(vscode.workspace.fs, { stat, readFile, delete: remove });
   });
 
   it('takes the text out of the document, and puts the image into the trash', async () => {
@@ -70,11 +109,48 @@ describe('undoPaste', () => {
   });
 
   it('brings back what was selected, at every cursor', async () => {
-    const document = open(`${linkTo('shot.png')}, ${linkTo('shot.png')}\n${linkTo('shot.png')}`);
+    const { document, trace } = paste('|one|, ||\n|three\nlines|');
 
-    await undoPaste(traceOf({ replaced: ['one', '', 'three\nlines'] }), ask);
+    await undoPaste(trace, ask);
 
     expect(document.getText()).toBe('one, \nthree\nlines');
+    expect(deleted()).toEqual(['shot.png']);
+  });
+
+  it('takes the text out where it was pasted, whatever else has been written', async () => {
+    const { document, trace } = paste('Title\n||\nend');
+    change(document, [0, 0, 'Before\n']);
+    type(document, 'end', 'The end');
+    // Letter by letter, so that nothing tells it from the other one but the place
+    change(document, [0, 0, linkTo('shot.png').slice(0, 9)]);
+    change(document, [9, 9, linkTo('shot.png').slice(9)]);
+
+    const leftover = await undoPaste(trace, ask);
+
+    expect(document.getText()).toBe(`${linkTo('shot.png')}Before\nTitle\n\nThe end`);
+    expect(leftover).toContain('./.clipshot/shot.png was kept');
+    expect(deleted()).toEqual([]);
+  });
+
+  it('takes it out after the editor has taken it out and put it back', async () => {
+    const { document, trace } = paste('a||b');
+    type(document, linkTo('shot.png'), '');
+    change(document, [1, 1, linkTo('shot.png')]);
+
+    expect(await undoPaste(trace, ask)).toBeUndefined();
+
+    expect(document.getText()).toBe('ab');
+    expect(deleted()).toEqual(['shot.png']);
+  });
+
+  it('takes it out where it has been moved to', async () => {
+    const { document, trace } = paste('||\n\nend');
+    type(document, linkTo('shot.png'), '');
+    change(document, [2, 2, linkTo('shot.png')]);
+
+    expect(await undoPaste(trace, ask)).toBeUndefined();
+
+    expect(document.getText()).toBe('\n\nend');
     expect(deleted()).toEqual(['shot.png']);
   });
 
@@ -104,22 +180,70 @@ describe('undoPaste', () => {
     expect(deleted()).toEqual(['a.png', 'b.png']);
   });
 
-  it.each([
-    ['the alternative text was typed over', '![Overview](../.clipshot/shot.png)'],
-    ['the text was copied', `${linkTo('shot.png')} and ${linkTo('shot.png')}`],
-  ])('leaves everything as it is when %s', async (_case, text) => {
-    const document = open(text);
+  const line = `${linkTo('shot.png')}\n`;
+  const inAnotherSize = '<img src="../.clipshot/shot.png" width="200">';
 
-    expect(await undoPaste(traceOf(), ask)).toContain('Nothing was undone');
+  it.each<[string, (document: TestDocument) => void]>([
+    [
+      'the alternative text was typed over',
+      (document) => type(document, '[shot.png]', '[Overview]'),
+    ],
+    ['the text was copied', (document) => change(document, [0, 0, line])],
+    [
+      'the text was copied, and typed over in the place it was pasted into',
+      (document) => {
+        change(document, [0, 0, line]);
+        change(document, [line.length, 2 * line.length - 1, inAnotherSize]);
+      },
+    ],
+    [
+      'the text was typed over, and typed once more in another place',
+      (document) => {
+        type(document, linkTo('shot.png'), inAnotherSize);
+        change(document, [0, 0, line]);
+      },
+    ],
+  ])('leaves everything as it is when %s', async (_case, edit) => {
+    const { document, trace } = paste('||\nend');
+    edit(document);
+    const text = document.getText();
+
+    expect(await undoPaste(trace, ask)).toContain('Nothing was undone');
 
     expect(document.getText()).toBe(text);
     expect(deleted()).toEqual([]);
   });
 
-  it('keeps an image that the document mentions in another way too', async () => {
-    const document = open(`${linkTo('shot.png')} and <img src="../.clipshot/shot.png">`);
+  // A path alone can become another one by what is typed next to it
+  it.each([
+    ['another file', '||\n', '.bak'],
+    ['a longer name', '||\n', '2'],
+    ['a sentence that ends', '||\n', '. More', true],
+    ['a text in another script', '||\n', 'を見る', true],
+  ])('tells a path from %s', async (_case, marked, typed, isUndone = false) => {
+    const { document, trace } = paste(marked, './.clipshot/shot.png');
+    type(document, 'shot.png', `shot.png${typed}`);
+    const text = document.getText();
 
-    const leftover = await undoPaste(traceOf(), ask);
+    await undoPaste(trace, ask);
+
+    expect(document.getText()).toBe(isUndone ? `${typed}\n` : text);
+    expect(deleted()).toEqual(isUndone ? ['shot.png'] : []);
+  });
+
+  it('takes out a path that was joined to something from the start', async () => {
+    const { document, trace } = paste('see||.', './.clipshot/shot.png');
+
+    expect(await undoPaste(trace, ask)).toBeUndefined();
+
+    expect(document.getText()).toBe('see.');
+    expect(deleted()).toEqual(['shot.png']);
+  });
+
+  it('keeps an image that the document mentions in another way too', async () => {
+    const { document, trace } = paste('|| and <img src="../.clipshot/shot.png">');
+
+    const leftover = await undoPaste(trace, ask);
 
     expect(document.getText()).toBe(' and <img src="../.clipshot/shot.png">');
     expect(leftover).toContain('./.clipshot/shot.png was kept');
@@ -212,7 +336,8 @@ describe('undoPaste', () => {
 
     it('keeps one that has been changed since', async () => {
       open(linkTo('shot.png'));
-      stat.mockResolvedValue({ size: 101 });
+      // Of the same size
+      readFile.mockResolvedValue(Buffer.from('what was edited').subarray(0, SAVED.length));
 
       await expect(undoPaste(traceOf(), ask)).rejects.toMatchObject({
         userMessage: expect.stringContaining('has been changed since') as string,

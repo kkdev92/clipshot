@@ -1,8 +1,9 @@
 /**
  * Saving when Sharp cannot load
  *
- * Nothing can be converted or resized then, so the image is saved as the
- * clipboard gave it — and named for the format it is actually in.
+ * Nothing can be converted or resized then, so the image is saved at the size
+ * and in the format the clipboard gave it in, and named for that. Its metadata
+ * is left out all the same, unless it is a file.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -12,18 +13,21 @@ import * as os from 'os';
 import { createMockLogger } from '@kkdev92/vscode-ext-kit/testing';
 import { ImageProcessor, type ImageProcessorOptions } from '../../src/image/image-processor';
 import { clearSequenceCache } from '../../src/image/path-generator';
-import type { ImageFormat } from '../../src/core/types';
+import type { ImageFormat, SavedFormat } from '../../src/core/types';
 import { fileUri } from '../helpers/uri';
 
 vi.mock('sharp', () => {
   throw new Error('native module unavailable');
 });
 
+const OWNER = 'somebody';
+
 /** An image in the given format, made with the real Sharp the test has. */
-async function imageIn(format: 'png' | 'jpeg'): Promise<Buffer> {
+async function imageIn(format: SavedFormat, isSigned = false): Promise<Buffer> {
   const { default: sharp } = await vi.importActual<typeof import('sharp')>('sharp');
-  return sharp({ create: { width: 2, height: 2, channels: 3, background: '#ff0000' } })
-    .toFormat(format)
+  const image = sharp({ create: { width: 2, height: 2, channels: 3, background: '#ff0000' } });
+  return (isSigned ? image.withExif({ IFD0: { Copyright: OWNER } }) : image)
+    .toFormat(format as ImageFormat)
     .toBuffer();
 }
 
@@ -82,14 +86,47 @@ describe('Saving without Sharp', () => {
     }
   });
 
-  it('refuses an image it could only save after converting it, and writes nothing', async () => {
-    // A bitmap header: an image the clipboard tools do not produce, but one
-    // the processor accepts as input. Nobody who asked for a PNG wants it.
-    const bitmap = Buffer.concat([Buffer.from('BM'), Buffer.alloc(62)]);
+  it.each([
+    ['png', false],
+    ['jpeg', false],
+    ['png', true],
+    ['jpeg', true],
+    ['webp', true],
+    ['gif', true],
+  ] as const)('saves the metadata of a %s image only with a file (%s)', async (format, isFile) => {
+    const image = await imageIn(format, true);
 
+    const { absolutePath } = await new ImageProcessor(fileUri(root)).processAndSave(
+      image,
+      '.clipshot',
+      'image_${seq3}',
+      { ...optionsFor('png'), isFile }
+    );
+
+    const saved = await fs.readFile(absolutePath);
+    if (isFile) {
+      expect(saved).toEqual(image);
+    } else {
+      expect(image.includes(OWNER)).toBe(true);
+      expect(saved.includes(OWNER)).toBe(false);
+    }
+  });
+
+  // The metadata cannot be told from the rest there, and a bitmap is nothing
+  // that somebody who asked for a PNG wants
+  it.each([
+    ['BMP', () => Promise.resolve(Buffer.concat([Buffer.from('BM'), Buffer.alloc(62)]))],
+    ['WEBP', () => imageIn('webp')],
+    ['GIF', () => imageIn('gif')],
+  ])('refuses a %s image, and writes nothing', async (format, create) => {
     await expect(
-      new ImageProcessor(fileUri(root)).processAndSave(bitmap, '.clipshot', 'image_${seq3}', optionsFor('png'))
-    ).rejects.toThrow('the image is BMP');
+      new ImageProcessor(fileUri(root)).processAndSave(
+        await create(),
+        '.clipshot',
+        'image_${seq3}',
+        optionsFor('png')
+      )
+    ).rejects.toThrow(`the image is ${format}`);
 
     expect(await fs.readdir(root)).toEqual([]);
   });

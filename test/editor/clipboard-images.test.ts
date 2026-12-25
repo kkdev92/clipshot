@@ -106,6 +106,16 @@ describe('findClipboardImages', () => {
     ).toEqual([[uriOf('shot.png').toString(), 'read from shot.png']]);
   });
 
+  it('does not take the picture for the file when that has the name of a picture', async () => {
+    // VS Code calls a picture that is nowhere on disk image.png
+    expect(
+      await find({
+        files: [{ mimeType: 'image/png', data: Buffer.from('pixels'), name: 'image.png' }],
+        uriList: [uriOf('image.png').toString()],
+      })
+    ).toEqual([[uriOf('image.png').toString(), 'read from image.png']]);
+  });
+
   it('reads a file of which there is only the address', async () => {
     expect(await find({ uriList: [uriOf('photo.HEIC').toString(), uriOf('photo.PNG').toString()] })).toEqual([
       [uriOf('photo.PNG').toString(), 'read from photo.PNG'],

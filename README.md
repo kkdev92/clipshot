@@ -342,6 +342,7 @@ goes through the folders that ClipShot saves to, and lists the images that no
 file in the workspace mentions, the latest first, with their size and date. The
 eye shows one of them, and what you choose goes into the trash. Where there is
 no trash, as on a remote machine, you are asked before an image is deleted.
+An image that has been replaced, or that a file mentions by then, is left alone.
 Symbolic links are left out.
 
 ![The list of unused images, with two of them chosen and one shown behind it](images/find-unused-images.png)
@@ -440,7 +441,7 @@ find out by itself. Without it, the path goes into the editor.
 
 - **Without a folder open, only a saved document can take an image.** It is saved next to that document then. For the terminal, and for a document that has never been saved, there is no such place, and the extension says so rather than picking a directory for you
 - **Trusted workspaces only.** ClipShot writes files, which is not something to do in a window you have told VS Code not to trust
-- **Resizing and format conversion need the bundled `sharp` binary.** If it fails to load on your platform, the paste still works — the image is saved as the clipboard gave it, at its original size and in its original format, and the output channel says why
+- **Resizing and format conversion need the bundled `sharp` binary.** If it fails to load on your platform, a PNG or JPEG image, or an image file, can still be pasted — it is saved at its original size and in its original format, and the output channel says why
 - **Outside an editor, the clipboard is read through a platform tool** (see [How It Works](#how-it-works)); an application that puts an image on the clipboard in an unusual format may not be recognized
 - **Image files can be pasted into an editor only.** In the terminal and elsewhere, the clipboard has to hold the picture itself
 - **`editor.pasteAs.enabled` has to be on for the quick way in an editor.** With this VS Code setting turned off, a platform tool reads the picture there as well, and image files are not pasted

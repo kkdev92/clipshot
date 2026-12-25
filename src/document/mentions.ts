@@ -8,8 +8,30 @@
 /** What a name can end in after a character that it shares with nothing else. */
 const TAIL = /(?<![a-z0-9_.~-])[a-z0-9_.~-]*$/;
 
-/** A character as a number: in JSON, and in two ways in markup. */
-const NUMBERED = /\\u([0-9a-f]{4})|&#x([0-9a-f]{1,6});|&#([0-9]{1,7});/g;
+/** A character that is written with a backslash, in a program, in JSON or in Markdown. */
+const ESCAPED = /\\(?:u([0-9a-f]{4})|([^a-z0-9\r\n])|[nrt])/g;
+
+/** A character in markup: by its number, or by its name. */
+const ENTITY = /&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|([a-z][a-z0-9]{0,31}));/g;
+
+/** The named ones that stand for a character of `TAIL`, or that undoing goes on from. */
+const NAMED: ReadonlyMap<string, string> = new Map([
+  ['amp', '&'],
+  ['bsol', '\\'],
+  ['fjlig', 'fj'],
+  ['lowbar', '_'],
+  ['percnt', '%'],
+  ['period', '.'],
+  ['underbar', '_'],
+]);
+
+/**
+ * Any other of the two thousand names
+ *
+ * What it stands for is one character or two, and a name of a file that has
+ * anything in that place counts as mentioned. No text has this character.
+ */
+const UNKNOWN = String.fromCharCode(0xffff);
 
 /** A name without an extension, which LaTeX adds to it. */
 const LATEX_NAME = /\{([^{}\r\n]*)\}/g;
@@ -47,10 +69,8 @@ export class MentionSearch {
   /** Takes note of the names in a text. */
   read(text: string): void {
     const written = comparable(text);
-    const meant = unescape(written);
-    this.search(written);
-    if (meant !== written) {
-      this.search(comparable(meant));
+    for (const reading of readingsOf(written)) {
+      this.search(reading);
     }
     if (written.includes('\\include')) {
       this.searchLatex(written);
@@ -65,7 +85,7 @@ export class MentionSearch {
       const before = text.slice(Math.max(0, end - this.longest - 1), end);
       const tail = tailOf(before);
       for (const name of this.missing.get(tail) ?? []) {
-        if (before.endsWith(name)) {
+        if (endsWith(before, name)) {
           this.found(tail, name);
         }
       }
@@ -104,24 +124,75 @@ function comparable(text: string): string {
   return text.normalize('NFC').toLowerCase();
 }
 
-/** Undoes what links and markup do to the characters of a name. */
-function unescape(text: string): string {
-  return text
-    .replace(/(?:%[0-9a-f]{2})+/g, (escaped) => {
-      try {
-        return decodeURIComponent(escaped);
-      } catch {
-        return escaped;
+/** Whether a text ends with a name, as far as that can be told. */
+function endsWith(text: string, name: string): boolean {
+  if (!text.includes(UNKNOWN)) {
+    return text.endsWith(name);
+  }
+  // From the end, how much of the name can be left before each character
+  let left = new Set([name.length]);
+  for (let index = text.length - 1; index >= 0 && left.size > 0 && !left.has(0); index -= 1) {
+    const character = text.charAt(index);
+    const next = new Set<number>();
+    for (const length of left) {
+      if (character === UNKNOWN) {
+        next.add(length - 1).add(Math.max(0, length - 2));
+      } else if (name.charAt(length - 1) === character) {
+        next.add(length - 1);
       }
-    })
-    .replace(NUMBERED, (escaped, inJson?: string, inHex?: string, inDecimal = '') => {
-      const hex = inJson ?? inHex;
-      const code = hex === undefined ? Number(inDecimal) : parseInt(hex, 16);
-      return code > 0x10ffff ? escaped : String.fromCodePoint(code);
-    })
-    // A line break or a tab in a string of a program is no part of a name
-    .replace(/\\(?:([^a-z0-9\r\n])|[nrt])/g, (_escaped, character?: string) => character ?? ' ')
-    .replace(/&amp;/g, '&');
+    }
+    left = next;
+  }
+  return left.has(0);
+}
+
+/**
+ * A text as it is written, and as it can be meant
+ *
+ * The name of a file goes through up to three hands on its way into a text: a
+ * link encodes it, markup has entities for some of its characters, and a string
+ * of a program has a backslash before others. So they are undone in the reverse
+ * order, each of them once, because a name can look like the next one. Which of
+ * them a text has does not matter: every step is looked at.
+ */
+function readingsOf(written: string): ReadonlySet<string> {
+  const inString = withoutBackslashes(written);
+  // Markdown in a string of JSON, such as a cell of a notebook, has two of them
+  const inMarkup = withoutBackslashes(inString);
+  const inLink = withoutEntities(inMarkup);
+  const encoded = decodeLinks(inMarkup);
+  return new Set(
+    [written, inString, inMarkup, inLink, decodeLinks(inLink), encoded, withoutEntities(encoded)].map(
+      (text) => (text === written ? text : comparable(text))
+    )
+  );
+}
+
+function withoutBackslashes(text: string): string {
+  // A line break or a tab in a string of a program is no part of a name
+  return text.replace(ESCAPED, (_escaped, code?: string, character?: string) =>
+    code === undefined ? (character ?? ' ') : String.fromCharCode(parseInt(code, 16))
+  );
+}
+
+function withoutEntities(text: string): string {
+  return text.replace(ENTITY, (entity, inHex?: string, inDecimal?: string, name?: string) => {
+    const code = inHex === undefined ? Number(inDecimal) : parseInt(inHex, 16);
+    if (Number.isNaN(code)) {
+      return NAMED.get(name ?? '') ?? UNKNOWN;
+    }
+    return code > 0x10ffff ? entity : String.fromCodePoint(code);
+  });
+}
+
+function decodeLinks(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/g, (encoded) => {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      return encoded;
+    }
+  });
 }
 
 export function escapeRegExp(text: string): string {

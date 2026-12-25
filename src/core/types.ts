@@ -4,6 +4,7 @@
 
 import type { Uri } from 'vscode';
 import type { Logger } from '@kkdev92/vscode-ext-kit';
+import type { TextPlaces } from '../document/text-places';
 
 /**
  * Supported operating system platforms
@@ -160,6 +161,8 @@ export interface ImageFile {
 export interface ProcessedImage extends ImageFile {
   /** File size in bytes */
   fileSize: number;
+  /** Tells what was saved from any other file that takes its place */
+  fingerprint: string;
   /** Actual output format */
   format: SavedFormat;
   /** Image dimensions if available */
@@ -259,6 +262,8 @@ export interface PasteTrace {
   text: string;
   /** What was there before, from the top of the document down */
   replaced: readonly string[];
+  /** Where the text is, which is followed until this is disposed of */
+  places: TextPlaces;
   /** The images that were saved for it */
   saved: readonly ProcessedImage[];
 }

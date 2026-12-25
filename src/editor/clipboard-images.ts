@@ -57,6 +57,8 @@ export async function findClipboardImages(
  *
  * The name has to do where the address does not help: before VS Code 1.151 the
  * one a file comes with is wrong on Windows. The addresses in the list are right.
+ * A picture that is no file has no address at all, and the name that VS Code
+ * gives it can be the one of a file.
  */
 function takeFile(
   files: vscode.DataTransferFile[],
@@ -66,7 +68,9 @@ function takeFile(
   const index =
     sameAddress >= 0
       ? sameAddress
-      : files.findIndex((file) => file.name === path.posix.basename(uri.path));
+      : files.findIndex(
+          (file) => file.uri !== undefined && file.name === path.posix.basename(uri.path)
+        );
   return index < 0 ? undefined : files.splice(index, 1)[0];
 }
 

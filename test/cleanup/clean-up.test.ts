@@ -36,6 +36,12 @@ describe('cleanUp', () => {
     );
   }
 
+  /** What a search finds that comes after the ones before. */
+  function findNext(unused: readonly UnusedImage[]): void {
+    vi.mocked(findUnusedImages).mockResolvedValueOnce({ total: 5, unused: [one, two], unread: [] });
+    find({ unused });
+  }
+
   /** Choose the items with these positions. */
   function choose(...positions: number[]): void {
     many.mockImplementation((items) => Promise.resolve(positions.map((at) => items[at])));
@@ -93,6 +99,35 @@ describe('cleanUp', () => {
     expect(remove.mock.calls).toEqual([[two.uri, { useTrash: true }]]);
     expect(told()).toEqual(['Images in the trash now: 1']);
     expect(notify.confirm).not.toHaveBeenCalled();
+  });
+
+  // The list can have been open for a while
+  it.each<[string, UnusedImage[]]>([
+    ['has another size', [{ ...one, size: one.size + 1 }, two]],
+    ['was written since', [{ ...one, modified: one.modified + 1 }, two]],
+    ['is mentioned now, or is gone', [two]],
+  ])('leaves an image alone that %s', async (_case, unused) => {
+    findNext(unused);
+    choose(0, 1);
+
+    await cleanUp(options);
+
+    expect(remove.mock.calls).toEqual([[two.uri, { useTrash: true }]]);
+    expect(told()).toEqual([
+      'Images left alone, because they have been changed or mentioned since: 1',
+      'Images in the trash now: 1',
+    ]);
+  });
+
+  it('removes nothing when the last look is called off', async () => {
+    findNext([one, two]);
+    vi.mocked(findUnusedImages).mockResolvedValue(undefined);
+    choose(0, 1);
+
+    await cleanUp(options);
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(told()).toEqual([]);
   });
 
   it.each([
@@ -204,6 +239,21 @@ describe('cleanUp', () => {
 
       expect(remove.mock.calls.slice(2)).toEqual([[one.uri], [two.uri]]);
       expect(told()).toEqual(['Images deleted: 2']);
+    });
+
+    it('leaves an image alone that has changed while the question was open', async () => {
+      notify.confirm.mockImplementation(() => {
+        find({ unused: [one, { ...two, modified: two.modified + 1 }] });
+        return Promise.resolve(true);
+      });
+
+      await cleanUp(options);
+
+      expect(remove.mock.calls.slice(2)).toEqual([[one.uri]]);
+      expect(told()).toEqual([
+        'Images left alone, because they have been changed or mentioned since: 1',
+        'Images deleted: 1',
+      ]);
     });
 
     it('goes on after one that cannot be deleted, and says so', async () => {

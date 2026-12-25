@@ -4,10 +4,69 @@
 
 import { vi } from 'vitest';
 import { Position, Range, Selection, workspace } from 'vscode';
-import type { SnippetString, TextDocument, TextEditor, Uri, WorkspaceEdit } from 'vscode';
+import type {
+  Disposable,
+  SnippetString,
+  TextDocument,
+  TextEditor,
+  Uri,
+  WorkspaceEdit,
+} from 'vscode';
 
 /** A document that takes a paste, and that a test can write into. */
 export type TestDocument = TextDocument & { setText: (text: string) => void };
+
+/** What everyone has registered who has not stopped listening. */
+export function listeningTo<A extends unknown[]>(registrar: (...args: never[]) => Disposable): A[] {
+  const { calls, results } = vi.mocked(registrar).mock;
+  return (calls as unknown as A[]).filter((_call, index) => {
+    const { dispose } = results[index]?.value as { dispose: ReturnType<typeof vi.fn> };
+    return dispose.mock.calls.length === 0;
+  });
+}
+
+/** What is in the document once a snippet has been inserted. */
+export function textOf(insertText: string | SnippetString): string {
+  return typeof insertText === 'string'
+    ? insertText
+    : insertText.value
+        .replace(/\$\{\d+:((?:\\.|[^\\}])*)\}/g, '$1')
+        .replace(/\\([$}\\])/g, '$1');
+}
+
+/** A part of a document, in characters from its start, and what comes in its place. */
+export type Replacement = readonly [start: number, end: number, text: string];
+
+/** Changes a document in one go, and tells everyone, the way VS Code does. */
+export function change(document: TestDocument, ...replacements: readonly Replacement[]): void {
+  const fromTheEnd = [...replacements].sort(([one], [other]) => other - one);
+  for (const [start, end, text] of fromTheEnd) {
+    document.setText(document.getText().slice(0, start) + text + document.getText().slice(end));
+  }
+  (document as { version: number }).version += 1;
+  const contentChanges = fromTheEnd.map(([start, end, text]) => ({
+    rangeOffset: start,
+    rangeLength: end - start,
+    text,
+  }));
+  for (const [listener] of listeningTo<[(event: unknown) => void]>(
+    workspace.onDidChangeTextDocument
+  )) {
+    listener({ document, contentChanges });
+  }
+}
+
+/** Puts a text into the place of ranges, one for each cursor. */
+export function replaceIn(document: TestDocument, ranges: readonly Range[], text: string): void {
+  change(
+    document,
+    ...ranges.map(({ start, end }): Replacement => [
+      document.offsetAt(start),
+      document.offsetAt(end),
+      text,
+    ])
+  );
+}
 
 export function createDocument(
   uri: Uri,
@@ -27,6 +86,7 @@ export function createDocument(
       return content.split('\n').length;
     },
     lineAt: (line: number) => ({ text: content.split('\n')[line] }),
+    offsetAt,
     getText: (range?: Range) =>
       range === undefined ? content : content.slice(offsetAt(range.start), offsetAt(range.end)),
     positionAt: (offset: number) => {
@@ -104,8 +164,8 @@ export function createEditor(
 ): TestEditor {
   const typed: string[] = [];
   const snippets: string[] = [];
-  const changed = (): Promise<boolean> => {
-    (document as { version: number }).version += 1;
+  const put = (text: string): Promise<boolean> => {
+    replaceIn(document as TestDocument, selections, text);
     return Promise.resolve(true);
   };
   const type = (_at: unknown, text: string): void => void typed.push(text);
@@ -116,11 +176,11 @@ export function createEditor(
     snippets,
     edit: vi.fn((build: (builder: { insert: typeof type; replace: typeof type }) => void) => {
       build({ insert: type, replace: type });
-      return changed();
+      return put(typed.at(-1) ?? '');
     }),
     insertSnippet: vi.fn((snippet: SnippetString) => {
       snippets.push(snippet.value);
-      return changed();
+      return put(textOf(snippet));
     }),
   } as unknown as TestEditor;
 }

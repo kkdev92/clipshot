@@ -15,7 +15,8 @@ function file(name: string): ImageFile {
 }
 
 function saved(name: string, dimensions: ProcessedImage['dimensions'] = { width: 800, height: 600 }): ProcessedImage {
-  return { ...file(name), format: 'png', fileSize: 1.5 * 1024 * 1024, dimensions };
+  const fileSize = 1.5 * 1024 * 1024;
+  return { ...file(name), format: 'png', fileSize, fingerprint: '', dimensions };
 }
 
 describe('describePaste', () => {
