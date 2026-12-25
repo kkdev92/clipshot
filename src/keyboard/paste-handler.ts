@@ -94,6 +94,11 @@ interface PasteRequest {
   readonly surface: PasteSurface;
   readonly whenNoImage: NoImageAction;
   readonly withProgress: ProgressRunner;
+  /**
+   * Reads the image with a clipboard tool, once for a press: everyone who asks
+   * gets the same answer, which is undefined when there is no image
+   */
+  readonly readWithTool: () => Promise<Buffer | undefined>;
   readonly editor: vscode.TextEditor | undefined;
   readonly terminal: vscode.Terminal | undefined;
 }
@@ -120,6 +125,27 @@ function targetIn(document: vscode.TextDocument, ranges: readonly vscode.Range[]
 /** The images of a paste that VS Code runs, and where it puts their text. */
 interface AnsweredPaste extends PastedImages {
   readonly target: Target;
+}
+
+function once<T>(work: () => Promise<T>): () => Promise<T> {
+  let running: Promise<T> | undefined;
+  return () => (running ??= work());
+}
+
+/**
+ * The data of an image that VS Code hands over
+ *
+ * It also hands over an image that it could not read, without data. That happens
+ * while another program has the clipboard open. A clipboard tool waits longer
+ * for that, and has a reason when it cannot read the image either.
+ */
+async function dataOf(
+  image: ClipboardImage,
+  readWithTool: PasteRequest['readWithTool']
+): Promise<Buffer> {
+  const data = await image.read();
+  const isUnread = data.length === 0 && image.uri === undefined;
+  return isUnread && !isOnRemoteMachine() ? ((await readWithTool()) ?? data) : data;
 }
 
 /**
@@ -206,6 +232,7 @@ export class PasteHandler {
         surface,
         whenNoImage: options.whenNoImage ?? 'paste',
         withProgress: options.withProgress ?? runUnannounced,
+        readWithTool: once(() => this.readWithTool(logger)),
         // Read only on the surface it belongs to. `activeTextEditor` is "the
         // editor with focus, or the last one to change input", so with a
         // terminal or a panel focused it still names a background editor — one
@@ -338,7 +365,7 @@ export class PasteHandler {
         continue;
       }
       try {
-        const file = await this.saveImage(image, folder, document, config, logger, date);
+        const file = await this.saveImage(image, folder, document, config, request, date);
         saved.push(file);
         files.push(file);
       } catch (error) {
@@ -379,7 +406,7 @@ export class PasteHandler {
     folder: vscode.Uri | undefined,
     document: vscode.TextDocument,
     config: ExtensionConfig,
-    logger: Logger,
+    { logger, readWithTool }: PasteRequest,
     date: Date
   ): Promise<ProcessedImage> {
     if (folder === undefined) {
@@ -388,7 +415,7 @@ export class PasteHandler {
     const processor = new ImageProcessor(folder, logger);
     return this.processAndSave(
       processor,
-      await image.read(),
+      await dataOf(image, readWithTool),
       config.saveDirectory,
       config,
       logger,
@@ -430,7 +457,7 @@ export class PasteHandler {
     // Loads while the clipboard tool runs
     processor?.prepare(options);
 
-    const reading = this.readWithTool(logger);
+    const reading = request.readWithTool();
     const outcome = await paste?.giveWayTo(reading);
     if (outcome !== undefined) {
       return this.finishEditorPaste(outcome, logger);
