@@ -9,6 +9,7 @@
  * - Automatically reads dependencies from package.json
  * - Verifies bundleDependencies matches dependencies
  * - Checks all required modules exist in VSIX
+ * - Checks that the fallback of sharp has the version of sharp
  * - Checks the files the manifest names, and its texts in other languages
  * - Checks that every package in the VSIX is in THIRD_PARTY_LICENSES.md, and
  *   that the license texts it links to are there
@@ -24,7 +25,8 @@
  */
 
 import { execFileSync, execSync } from 'child_process';
-import { existsSync, mkdirSync, rmSync, readdirSync, readFileSync } from 'fs';
+import { existsSync, mkdtempSync, rmSync, readdirSync, readFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -81,12 +83,6 @@ function findVsixFile() {
 
 function extractVsix(vsixPath, extractDir) {
   console.log(`Extracting ${vsixPath}...`);
-
-  // Clean up previous extraction
-  if (existsSync(extractDir)) {
-    rmSync(extractDir, { recursive: true });
-  }
-  mkdirSync(extractDir, { recursive: true });
 
   // VSIX is a ZIP file - use platform-appropriate unzip
   const isWindows = process.platform === 'win32';
@@ -201,6 +197,31 @@ function verifyModulesInVsix(extractDir, pkg) {
   return errors;
 }
 
+/**
+ * sharp loads `@img/sharp-wasm32` when it cannot load the binary for the
+ * platform, such as on a processor that is too old for it. It is a dependency of
+ * its own in package.json, because sharp names it only by way of the packages for
+ * other platforms, and npm 11 then leaves it out. The two come from one release,
+ * and are made for each other.
+ */
+function verifyFallback(extractDir) {
+  const modulesDir = join(extractDir, 'extension', 'node_modules');
+  const versionOf = name => {
+    const file = join(modulesDir, name, 'package.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf-8')).version : undefined;
+  };
+
+  console.log('\nVerifying the fallback of sharp...\n');
+
+  const [expected, actual] = [versionOf('sharp'), versionOf('@img/sharp-wasm32')];
+  if (expected !== undefined && actual === expected) {
+    console.log(`  ✓ @img/sharp-wasm32@${actual}`);
+    return [];
+  }
+  console.log(`  ✗ @img/sharp-wasm32: ${actual ?? 'MISSING'}, with sharp ${expected ?? 'MISSING'}`);
+  return [`@img/sharp-wasm32 is ${actual ?? 'missing'}, and sharp is ${expected ?? 'missing'}: they have to be the same version`];
+}
+
 function verifyManifestFiles(extractDir, pkg) {
   const extensionDir = join(extractDir, 'extension');
   const errors = [];
@@ -242,8 +263,7 @@ function verifyNotices(extractDir) {
 
   for (const name of packages) {
     // The packages of sharp for one platform are in the list as a group. The one
-    // for WebAssembly has other licenses, and an entry of its own. npm 10 installs
-    // it and npm 11 does not, so a package built with npm 11 lacks it.
+    // for WebAssembly has other licenses, and an entry of its own.
     if (listed.has(name.replace(/^(@img\/sharp-libvips|@img\/sharp)-(?!wasm32$).+$/, '$1-*'))) {
       console.log(`  ✓ ${name}`);
     } else {
@@ -282,13 +302,10 @@ function testSharpLoad(extractDir) {
   try {
     // Try to require sharp from the extracted location
     // This tests if all dependencies are present
-    const testScript = `
-      process.chdir('${extensionDir.replace(/\\/g, '\\\\')}');
-      require('${sharpPath.replace(/\\/g, '\\\\')}');
-      console.log('sharp loaded successfully');
-    `;
-
-    execSync(`node -e "${testScript}"`, {
+    //
+    // Without a shell: cmd.exe ends a command at the first line break. A script of
+    // several lines did nothing there, and the check passed whatever was missing.
+    execFileSync(process.execPath, ['-e', `require(${JSON.stringify(sharpPath)})`], {
       stdio: 'pipe',
       cwd: extensionDir,
     });
@@ -308,7 +325,9 @@ async function main() {
   console.log('VSIX Dependency Verification');
   console.log('='.repeat(60));
 
-  const extractDir = join(projectRoot, '.vsix-verify-temp');
+  // Outside the repository: in there, Node would find what the package lacks in
+  // the node_modules of the repository
+  const extractDir = mkdtempSync(join(tmpdir(), 'clipshot-vsix-'));
   const allErrors = [];
 
   try {
@@ -331,13 +350,16 @@ async function main() {
     const moduleErrors = verifyModulesInVsix(extractDir, pkg);
     allErrors.push(...moduleErrors);
 
-    // Step 4: Verify the files the manifest names
+    // Step 4: Verify that sharp has its fallback
+    allErrors.push(...verifyFallback(extractDir));
+
+    // Step 5: Verify the files the manifest names
     allErrors.push(...verifyManifestFiles(extractDir, pkg));
 
-    // Step 5: Verify the license notices
+    // Step 6: Verify the license notices
     allErrors.push(...verifyNotices(extractDir));
 
-    // Step 6: Test sharp load (if sharp is a dependency)
+    // Step 7: Test sharp load (if sharp is a dependency)
     if (Object.keys(pkg.dependencies || {}).includes('sharp')) {
       const loadResult = testSharpLoad(extractDir);
       if (!loadResult.success) {
@@ -358,19 +380,17 @@ async function main() {
       console.log('  1. Ensure all dependencies are listed in bundleDependencies');
       console.log('  2. Run "npm run package" again');
       console.log('  3. Run "npm run verify:vsix" to re-verify\n');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     console.log('\n✅ VSIX verification PASSED\n');
-    process.exit(0);
   } catch (error) {
     console.error(`\n❌ Verification failed: ${error.message}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
-    // Cleanup
-    if (existsSync(extractDir)) {
-      rmSync(extractDir, { recursive: true });
-    }
+    // Not reached by way of `process.exit`, which ends the process at once
+    rmSync(extractDir, { recursive: true, force: true });
   }
 }
 

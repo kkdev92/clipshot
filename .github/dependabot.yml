@@ -38,9 +38,13 @@ updates:
       # microsoft/vscode's package.json at the 1.147.0 tag, then Electron's
       # release list). A bump past that passes CI — nothing reaches for a newer API *yet*
       # — which is precisely why CI cannot be what catches it. Same rule as
-      # @types/vscode, where the types floor is also the ceiling. Revisit when
-      # the floor moves, and look up the new floor's Node the same way.
+      # @types/vscode, where the types floor is also the ceiling. Majors are held
+      # outright, and the range holds back the minors past that Node. Revisit when
+      # the floor moves: look up the new floor's Node the same way, and move the
+      # range to just past it.
       - dependency-name: "@types/node"
+        versions:
+          - ">=24.23.0"
         update-types:
           - version-update:semver-major
 
