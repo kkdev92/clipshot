@@ -546,8 +546,10 @@ workspace is a check against mistakes and crafted inputs, not an OS-level
 sandbox.
 
 CI builds a VSIX for each of the six supported targets, unpacks it, checks that
-the `sharp` native binary that target needs is inside, and loads the module to
-confirm it works.
+the `sharp` native binary that target needs is inside, and loads the module. The
+x64 packages load with that binary. The ARM64 ones are built on x64 runners, which
+can only load the fallback they carry; the one for Apple silicon is loaded on such
+a Mac as well when the dependencies or the build scripts change.
 
 For the full policy and for vulnerability reporting, see the [security section of the project guide](https://github.com/kkdev92/clipshot/blob/HEAD/PROJECT_GUIDE.md#security-and-private-reports).
 

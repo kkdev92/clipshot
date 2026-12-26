@@ -51,16 +51,19 @@ jobs:
             target: linux-x64
           - os: macos-15-intel
             target: darwin-x64
-          - os: macos-latest
-            target: darwin-arm64
           - os: windows-latest
             target: win32-x64
-          # Cross-platform builds
+          # Cross-platform builds. The one for Apple silicon is among them so that
+          # a release does not wait for a runner of that kind, which GitHub is
+          # often short of. The package is the same, byte for byte.
           - os: ubuntu-latest
             target: linux-arm64
             cross: true
           - os: windows-latest
             target: win32-arm64
+            cross: true
+          - os: ubuntu-latest
+            target: darwin-arm64
             cross: true
     runs-on: ${{ matrix.os }}
     permissions:
@@ -76,7 +79,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Native targets get their sharp binary from `npm ci`. The two cross
+      # Native targets get their sharp binary from `npm ci`. The cross
       # targets need one npm will not install, because it does not match the
       # host's os/cpu — so it is taken straight out of the lockfile, tarball
       # and sha512 alike. This is the workflow that publishes, so "pinned by

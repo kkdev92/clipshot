@@ -1,0 +1,66 @@
+name: Apple silicon
+
+# CI tests on an Intel Mac and builds the package for Apple silicon on Linux,
+# because GitHub is often short of Apple silicon runners. What neither can do is
+# load the binary of sharp for that processor. This does, when something that
+# decides which binary is packaged, or how, has changed.
+#
+# It is not a required check: without a runner it is cancelled after 15 minutes.
+# Run it again then, and read it before a release that has a new sharp.
+on:
+  push:
+    branches: [main]
+    paths:
+      - package-lock.json
+      - scripts/**
+      - .vscodeignore
+      - .github/workflows/apple-silicon.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - package-lock.json
+      - scripts/**
+      - .vscodeignore
+      - .github/workflows/apple-silicon.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: package (darwin-arm64)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          check-latest: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the tests
+        run: npm test
+
+      # The way CI and the release take the binary, rather than the one of npm ci
+      - name: Fetch the sharp binary from the lockfile
+        run: node scripts/fetch-cross-sharp.mjs darwin-arm64
+
+      - name: Build
+        run: npm run bundle:prod
+
+      - name: Package extension
+        run: npx @vscode/vsce package --target darwin-arm64
+
+      - name: Verify VSIX dependencies
+        run: node scripts/verify-vsix.mjs darwin-arm64
