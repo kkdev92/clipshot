@@ -6,6 +6,8 @@
  * https://www.w3.org/Graphics/JPEG/itu-t81.pdf, annex B
  */
 
+import { ORIENTATION, orientationIn } from './exif';
+
 const SOI = 0xd8;
 const EOI = 0xd9;
 const SOS = 0xda;
@@ -22,8 +24,6 @@ const PARTS_OF_THE_IMAGE: Readonly<Record<number, string>> = {
   0xee: 'Adobe',
 };
 
-/** The tag in Exif for which way up a photo is. */
-const ORIENTATION = 0x0112;
 
 /**
  * A JPEG without its metadata
@@ -87,23 +87,6 @@ function endOfPixels(buffer: Buffer, start: number): number {
   return buffer.length;
 }
 
-/** @param tiff - What Exif is in: a TIFF file without an image */
-function orientationIn(tiff: Buffer): number {
-  const isLittle = startsWith(tiff, 'II');
-  const short = (at: number): number =>
-    at + 2 > tiff.length ? 0 : isLittle ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at);
-  const long = (at: number): number =>
-    at + 4 > tiff.length ? 0 : isLittle ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at);
-
-  const directory = long(4);
-  for (let index = 0; index < short(directory); index += 1) {
-    const entry = directory + 2 + index * 12;
-    if (short(entry) === ORIENTATION) {
-      return short(entry + 8);
-    }
-  }
-  return 1;
-}
 
 /** A segment of Exif that says nothing else, or nothing for an image the right way up. */
 function exifOf(orientation: number): Buffer {

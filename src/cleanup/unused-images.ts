@@ -6,6 +6,7 @@
  * looks like all the others there.
  */
 
+import { isUtf8 } from 'buffer';
 import * as vscode from 'vscode';
 import { IMAGE_FILE, TIME_VARIABLES, VARIABLE } from '../core/constants';
 import { escapeRegExp, MentionSearch } from '../document/mentions';
@@ -25,8 +26,18 @@ export interface SearchResult {
   readonly total: number;
   /** The ones that no file mentions, the latest first. */
   readonly unused: readonly UnusedImage[];
-  /** Files that were too large to look into, or could not be read. */
+  /**
+   * Files that were too large to look into, or could not be read. One with
+   * letters in an encoding that nobody knows is among them if that matters
+   */
   readonly unread: readonly vscode.Uri[];
+}
+
+/** What is in a file. */
+interface FileText {
+  readonly text: string;
+  /** Whether there are letters in it that could not be read. */
+  readonly isGarbled: boolean;
 }
 
 export interface SearchOptions {
@@ -64,6 +75,12 @@ const MAX_TEXT_BYTES = 20 * 1024 * 1024;
 /** How many files are read at the same time. */
 const PARALLEL_READS = 16;
 
+/** Nothing has a zero this early that is text, except in UTF-16. */
+const TEXT_START_BYTES = 8000;
+
+/** What comes in the place of a letter that could not be read. */
+const UNREADABLE = String.fromCharCode(0xfffd);
+
 /**
  * Looks for the images that no file of the workspace mentions
  *
@@ -86,7 +103,8 @@ export async function findUnusedImages({
         found.set(keyOf(file), file);
       }
       if (!NOT_TEXT.test(path)) {
-        texts.set(keyOf(file), file);
+        // The other machine of a remote window can tell README.md from readme.md
+        texts.set(file.toString(), file);
       }
     }
     // That list leaves out what `files.exclude` hides, and a folder with
@@ -103,24 +121,32 @@ export async function findUnusedImages({
   }
 
   const search = new MentionSearch([...images.values()].map(nameOf));
-  readOpenDocuments(search);
+  readOpenDocuments(search, texts);
   const unread: vscode.Uri[] = [];
+  const garbled: vscode.Uri[] = [];
   let done = 0;
   await inParallel([...texts.values()], async (file) => {
     if (signal.aborted || search.isDone) {
       return;
     }
-    const text = await readText(file);
-    if (text === undefined) {
+    const content = await readText(file);
+    if (content === undefined) {
       unread.push(file);
     } else {
-      search.read(text);
+      search.read(content.text);
+      if (content.isGarbled) {
+        garbled.push(file);
+      }
     }
     done += 1;
     onProgress(done, texts.size);
   });
   if (signal.aborted) {
     return undefined;
+  }
+  // The letters of ASCII can be read all the same, in nearly every encoding
+  if ([...images.values()].map(nameOf).some((name) => /\P{ASCII}/u.test(name) && !search.has(name))) {
+    unread.push(...garbled);
   }
 
   const unused: UnusedImage[] = [];
@@ -150,6 +176,7 @@ function keyOf(file: vscode.Uri): string {
  *
  * ClipShot saves nothing outside it. A setting can lead there all the same, and
  * so can a symbolic link; what is behind one belongs to something else as well.
+ * A folder that cannot be told from one is left out with them.
  */
 async function withoutForeign(
   folder: vscode.Uri,
@@ -158,7 +185,7 @@ async function withoutForeign(
   const directories = new Map(images.map((image) => [directoryOf(image), vscode.Uri.joinPath(image, '..')]));
   await inParallel([...directories], async ([key, directory]) => {
     const steps = await stepsTo(folder, directory);
-    if (steps === undefined || steps.some(isLink)) {
+    if (steps === undefined || steps.some((step) => isLink(step) || step.problem !== undefined)) {
       directories.delete(key);
     }
   });
@@ -242,39 +269,66 @@ async function listImages(directory: vscode.Uri): Promise<vscode.Uri[]> {
   }
 }
 
-/** What has not been saved yet, and the cells of a notebook, are not in a file. */
-function readOpenDocuments(search: MentionSearch): void {
+/**
+ * Reads what VS Code has open
+ *
+ * What has not been saved yet, and the cells of a notebook, are not in a file.
+ * And VS Code can know the encoding of a file that is open: the user has
+ * chosen it.
+ */
+function readOpenDocuments(search: MentionSearch, texts: ReadonlyMap<string, vscode.Uri>): void {
   for (const document of vscode.workspace.textDocuments) {
     // Not everything VS Code shows as text is a document: the log of this
     // extension names every image there is
-    if (document.isDirty || document.isUntitled || document.uri.scheme === 'vscode-notebook-cell') {
+    if (
+      document.isDirty ||
+      document.isUntitled ||
+      document.uri.scheme === 'vscode-notebook-cell' ||
+      texts.has(document.uri.toString())
+    ) {
       search.read(document.getText());
     }
   }
 }
 
 /** @returns undefined when the file is too large, or cannot be read */
-async function readText(file: vscode.Uri): Promise<string | undefined> {
+async function readText(file: vscode.Uri): Promise<FileText | undefined> {
   const stat = await statOf(file);
   if (stat === undefined || stat.size > MAX_TEXT_BYTES) {
     return undefined;
   }
   try {
-    return decode(Buffer.from(await vscode.workspace.fs.readFile(file)));
+    return await decode(Buffer.from(await vscode.workspace.fs.readFile(file)), file);
   } catch {
     return undefined;
   }
 }
 
 /** The text of a file, or an empty one when it holds something else. */
-function decode(data: Buffer): string {
+async function decode(data: Buffer, file: vscode.Uri): Promise<FileText> {
   if (data[0] === 0xff && data[1] === 0xfe) {
-    return data.toString('utf16le');
+    return { text: data.toString('utf16le'), isGarbled: false };
   }
   if (data[0] === 0xfe && data[1] === 0xff) {
-    return data.subarray(0, data.length & ~1).swap16().toString('utf16le');
+    const swapped = data.subarray(0, data.length & ~1).swap16();
+    return { text: swapped.toString('utf16le'), isGarbled: false };
   }
-  return data.subarray(0, 8000).includes(0) ? '' : data.toString('utf8');
+  const hasZero = data.subarray(0, TEXT_START_BYTES).includes(0);
+  if (!hasZero && isUtf8(data)) {
+    return { text: data.toString('utf8'), isGarbled: false };
+  }
+
+  let text: string;
+  try {
+    // It goes by `files.encoding` and `files.autoGuessEncoding`, and knows
+    // UTF-16 without a mark at the start. What is no text makes it fail
+    text = await vscode.workspace.decode(data, { uri: file });
+  } catch {
+    text = hasZero ? '' : data.toString('utf8');
+  }
+  return text.includes('\0')
+    ? { text: '', isGarbled: false }
+    : { text, isGarbled: text.includes(UNREADABLE) };
 }
 
 async function statOf(file: vscode.Uri): Promise<vscode.FileStat | undefined> {

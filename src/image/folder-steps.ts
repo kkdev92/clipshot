@@ -7,14 +7,17 @@
  */
 
 import * as vscode from 'vscode';
+import { isFileNotFound } from '../core/errors';
 import { pathInside } from './image-file';
 
 /** One of the folders on the way, or the one at the end of it. */
 export interface FolderStep {
   /** Its path from the workspace folder. */
   readonly path: string;
-  /** Undefined when it is not there, or not readable. */
+  /** Undefined when it is not there, or cannot be looked at. */
   readonly type: vscode.FileType | undefined;
+  /** Why it cannot be looked at. It can be there then, and be a link. */
+  readonly problem?: unknown;
 }
 
 /**
@@ -37,8 +40,10 @@ export async function stepsTo(
         try {
           const { type } = await vscode.workspace.fs.stat(vscode.Uri.joinPath(folder, path));
           return { path, type };
-        } catch {
-          return { path, type: undefined };
+        } catch (error) {
+          return isFileNotFound(error)
+            ? { path, type: undefined }
+            : { path, type: undefined, problem: error };
         }
       })
     )

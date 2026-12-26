@@ -13,6 +13,7 @@ import {
   type SearchResult,
 } from '../../src/cleanup/unused-images';
 import { createDocument } from '../helpers/document';
+import { fileSystemError } from '../helpers/remote-machine';
 import { fileUri } from '../helpers/uri';
 import { openWorkspace } from '../helpers/workspace';
 
@@ -238,6 +239,99 @@ describe('findUnusedImages', () => {
     expect(read.sort()).toEqual(['big.md', 'data', 'little.md']);
   });
 
+  it('reads both of two files whose names differ in case only', async () => {
+    // Not on Windows or macOS, but on the machine of a remote window
+    await write({ '.clipshot/a.png': 'x', 'NOTES.md': '', 'notes.md': '' });
+    vi.mocked(vscode.workspace.findFiles).mockResolvedValue(
+      ['.clipshot/a.png', 'NOTES.md', 'notes.md'].map((name) => fileUri(path.join(root, name)))
+    );
+    readFile.mockImplementation(async (uri) =>
+      Buffer.from(uri.fsPath.endsWith('NOTES.md') ? 'a.png' : 'nothing')
+    );
+
+    expect(await unusedIn()).toEqual([]);
+  });
+
+  describe('with a text that is not in UTF-8', () => {
+    // In Shift_JIS, which Japanese text used to be in
+    const NAME = '図.png';
+    const TEXT = Buffer.from([...Buffer.from('![]('), 0x90, 0x7d, ...Buffer.from('.png)')]);
+
+    function decodeAs(encoding: string): void {
+      Object.assign(vscode.workspace, {
+        decode: vi.fn(async (data: Uint8Array) => new TextDecoder(encoding).decode(data)),
+      });
+    }
+
+    it('reads it the way VS Code does', async () => {
+      decodeAs('shift_jis');
+      await write({ [`.clipshot/${NAME}`]: 'x', 'old.md': TEXT });
+
+      expect(await search()).toMatchObject({ total: 1, unused: [], unread: [] });
+      expect(vi.mocked(vscode.workspace.decode).mock.calls.map(([, options]) => options)).toEqual([
+        { uri: expect.objectContaining({ fsPath: path.join(root, 'old.md') }) as vscode.Uri },
+      ]);
+    });
+
+    it('reads UTF-16 without a mark at the start', async () => {
+      decodeAs('utf-16le');
+      await write({ '.clipshot/a.png': 'x', 'old.md': Buffer.from('![](a.png)', 'utf16le') });
+
+      expect(await unusedIn()).toEqual([]);
+    });
+
+    it('says that it could not be read when nobody knows the encoding', async () => {
+      decodeAs('utf-8');
+      await write({ [`.clipshot/${NAME}`]: 'x', '.clipshot/a.png': 'x', 'old.md': TEXT });
+
+      const result = await search();
+
+      expect(result!.unused).toHaveLength(2);
+      expect(pathsOf(result!.unread)).toEqual(['old.md']);
+    });
+
+    it('is content with the letters that are the same in every encoding', async () => {
+      decodeAs('utf-8');
+      await write({
+        '.clipshot/a.png': 'x',
+        '.clipshot/b.png': 'x',
+        'old.md': Buffer.concat([TEXT, Buffer.from('![](a.png)')]),
+      });
+
+      const result = await search();
+
+      expect(pathsOf(result!.unused.map(({ uri }) => uri))).toEqual(['.clipshot/b.png']);
+      expect(result!.unread).toEqual([]);
+    });
+
+    it('takes the text of a document that is open', async () => {
+      decodeAs('utf-8');
+      await write({ [`.clipshot/${NAME}`]: 'x', 'old.md': TEXT });
+      Object.assign(vscode.workspace, {
+        textDocuments: [
+          createDocument(fileUri(path.join(root, 'old.md')), 'markdown', false, `![](${NAME})`),
+        ],
+      });
+
+      expect(await search()).toMatchObject({ unused: [], unread: [] });
+    });
+  });
+
+  it('leaves out a folder that may be a link, for all that can be told', async () => {
+    await write({ 'shots/a.png': 'x', '.clipshot/b.png': 'x' });
+    const { stat } = vscode.workspace.fs;
+    Object.assign(vscode.workspace.fs, {
+      stat: async (uri: vscode.Uri) => {
+        if (path.basename(uri.fsPath) === 'shots') {
+          throw fileSystemError('Unavailable');
+        }
+        return stat(uri);
+      },
+    });
+
+    expect(await unusedIn('shots', '.clipshot')).toEqual(['.clipshot/b.png']);
+  });
+
   it('says which files it has not read', async () => {
     await write({ '.clipshot/a.png': 'x', 'large.json': 'a.png', 'locked.md': 'a.png' });
     const { stat } = vscode.workspace.fs;
@@ -274,7 +368,9 @@ describe('findUnusedImages', () => {
 
   it('leaves out an image that is gone by then', async () => {
     await write({ '.clipshot/a.png': 'x' });
-    Object.assign(vscode.workspace.fs, { stat: () => Promise.reject(new Error('gone')) });
+    Object.assign(vscode.workspace.fs, {
+      stat: () => Promise.reject(fileSystemError('FileNotFound')),
+    });
 
     expect(await search()).toMatchObject({ total: 1, unused: [] });
   });

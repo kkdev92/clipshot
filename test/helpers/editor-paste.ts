@@ -124,7 +124,9 @@ export async function installEditorPaste({
   const cursors = ranges ?? [new vscode.Range(0, 0, 0, 0)];
   const log: EditorPasteLog = { inserted: [], commands: [] };
 
-  const insert = (text: string): void => {
+  const insert = (pasted: string): void => {
+    // A document has line ends of one kind, whatever a paste brings
+    const text = pasted.replaceAll('\r\n', '\n');
     log.inserted.push(text);
     replaceIn(document as TestDocument, cursors, text);
   };

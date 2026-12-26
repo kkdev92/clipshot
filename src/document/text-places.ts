@@ -18,6 +18,9 @@ type Change = Pick<vscode.TextDocumentContentChangeEvent, 'rangeOffset' | 'range
 const GOES_ON = /[a-z0-9_.~-]$/i;
 const IS_GONE_ON_WITH = /^[.~-]*[a-z0-9_]/i;
 
+/** The spaces at the start of a line, in a pattern. */
+const INDENTATION = '[ \\t]*';
+
 export class TextPlaces implements vscode.Disposable {
   private readonly listener: vscode.Disposable;
   private readonly address: string;
@@ -99,7 +102,16 @@ export class TextPlaces implements vscode.Disposable {
 
 /** Where a text is in another one, whatever has been put in there. */
 export function findText(text: string, content: string): Place[] {
-  return placesOf(patternOf(text), content);
+  const pattern = patternOf(text);
+  if (!text.endsWith('\n')) {
+    return placesOf(pattern, content);
+  }
+  // What comes after it can have an indentation of its own, which stays
+  return placesOf(pattern.slice(0, -INDENTATION.length), content).map(([start, end]): Place => {
+    const line = content.slice(content.lastIndexOf('\n', start - 1) + 1, start);
+    const [added = ''] = /^[ \t]*/.exec(line) ?? [];
+    return [start, content.startsWith(added, end) ? end + added.length : end];
+  });
 }
 
 /** Whether a name or a path at a place goes on before or after it. */
@@ -114,15 +126,18 @@ export function isJoined(content: string, [start, end]: Place): boolean {
   );
 }
 
-/** VS Code indents the lines after the first like the one the text goes into. */
+/**
+ * VS Code indents the lines after the first like the one the text goes into, and
+ * ends them the way the document does.
+ */
 function patternOf(text: string): string {
   if (text === '') {
     return '(?!)';
   }
   return text
-    .split('\n')
+    .split(/\r?\n/)
     .map((line, index) => escapeRegExp(index === 0 ? line : line.trimStart()))
-    .join('\\r?\\n[ \\t]*');
+    .join(`\\r?\\n${INDENTATION}`);
 }
 
 function placesOf(pattern: string, content: string): Place[] {

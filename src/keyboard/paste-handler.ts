@@ -24,6 +24,7 @@ import {
   ClipboardError,
   NoWorkspaceError,
   getUserErrorMessage,
+  isFileNotFound,
   toErrorFields,
 } from '../core/errors';
 import { MARKETPLACE_ID, RESIZE_PRESETS, VSCODE_COMMANDS } from '../core/constants';
@@ -134,6 +135,9 @@ function follow(target: Target, text: string): FollowedTarget {
 /** The images of a paste that VS Code runs, and where it puts their text. */
 interface AnsweredPaste extends PastedImages {
   readonly target: FollowedTarget;
+  /** What the text is made from, should it go into another place. */
+  readonly files: readonly MeasuredImage[];
+  readonly config: ExtensionConfig;
 }
 
 function once<T>(work: () => Promise<T>): () => Promise<T> {
@@ -334,15 +338,18 @@ export class PasteHandler {
       return this.succeed(answer, 'editor', answer.target);
     }
     // Typing or moving the cursor ends a paste of VS Code. The image is saved,
-    // and its reference goes where the cursor is now.
+    // and its reference goes where the cursor is now, written for that place.
     answer.target.places.dispose();
     const editor = [vscode.window.activeTextEditor, ...vscode.window.visibleTextEditors].find(
       (candidate) => candidate?.document === document
     );
-    const target = await this.insertText(answer, editor);
+    const { files, config } = answer;
+    const insertion = await this.refer(files, config, document, editor?.selections ?? []);
+    const pasted: PastedImages = { ...answer, text: insertion.text };
+    const target = await this.insertText(insertion, editor);
     return target === undefined
-      ? this.succeed(answer, await this.copyToClipboard(answer.text, logger))
-      : this.succeed(answer, 'editor', target);
+      ? this.succeed(pasted, await this.copyToClipboard(insertion.text, logger))
+      : this.succeed(pasted, 'editor', target);
   }
 
   /** Saves the images VS Code hands over, and answers with the text for them. */
@@ -352,13 +359,17 @@ export class PasteHandler {
   ): Promise<AnsweredPaste | undefined> {
     // Before anything else: the text can move while the images are saved
     const target = targetIn(document, ranges);
+    const { logger } = request;
+    const config = request.configFor(document);
+    if (!config.enabled) {
+      logger.debug('Extension is disabled for the document');
+      return undefined;
+    }
     const images = await findClipboardImages(clipboard);
     if (images.length === 0) {
       return undefined;
     }
 
-    const { logger } = request;
-    const config = request.configFor(document);
     const folder = folderFor({ document });
     const date = new Date();
     const files: MeasuredImage[] = [];
@@ -369,7 +380,11 @@ export class PasteHandler {
     for (const image of images) {
       // A copy of a file that is in the workspace already would only be one
       // file more to keep up to date
-      if (image.uri !== undefined && this.isAtHand(image.uri, folder)) {
+      if (
+        image.uri !== undefined &&
+        this.isAtHand(image.uri, folder) &&
+        (await this.isStillThere(image.uri))
+      ) {
         const file = toImageFile(image.uri, folder);
         linked.push(file);
         files.push(file);
@@ -391,7 +406,15 @@ export class PasteHandler {
       throw failures[0];
     }
     const insertion = await this.refer(files, config, document, ranges);
-    return { saved, linked, failures, ...insertion, target: follow(target, insertion.text) };
+    return {
+      saved,
+      linked,
+      failures,
+      files,
+      config,
+      ...insertion,
+      target: follow(target, insertion.text),
+    };
   }
 
   /** The text for images in a document, or for a terminal or a panel without one. */
@@ -611,6 +634,16 @@ export class PasteHandler {
       vscode.workspace.getWorkspaceFolder(file) !== undefined ||
       (folder !== undefined && pathInside(folder, file) !== undefined)
     );
+  }
+
+  /** Whether a file has not been moved since it was copied. */
+  private async isStillThere(file: vscode.Uri): Promise<boolean> {
+    try {
+      await vscode.workspace.fs.stat(file);
+      return true;
+    } catch (error) {
+      return !isFileNotFound(error);
+    }
   }
 
   /**

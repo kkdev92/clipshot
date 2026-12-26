@@ -26,7 +26,8 @@
  * read through `inspect()`, never the effective value, which would copy the
  * commands VS Code ships into the user's settings.json and freeze them there.
  * And an explicit `-clipshot.pasteImage`, VS Code's own syntax for removing an
- * entry, is read as the answer it is and left alone.
+ * entry, is read as the answer it is and left alone, also where the settings of
+ * a workspace hide it.
  */
 
 import * as vscode from 'vscode';
@@ -57,14 +58,13 @@ export type SkipShellOutcome = SkipShellState | 'added' | 'failed';
  * and deleting the ones written as `-command`, so a later entry overrides an
  * earlier one and the last mention is the one that counts. Scanning to the end
  * rather than returning on the first hit is what mirrors that.
+ *
+ * @param configured - What is in the settings, which need not be a list
  */
-export function readSkipShellState(
-  command: string,
-  configured: readonly string[] | undefined
-): SkipShellState {
+export function readSkipShellState(command: string, configured: unknown): SkipShellState {
   const removal = `-${command}`;
   let state: SkipShellState = 'unregistered';
-  for (const entry of configured ?? []) {
+  for (const entry of Array.isArray(configured) ? (configured as unknown[]) : []) {
     if (entry === command) {
       state = 'registered';
     } else if (entry === removal) {
@@ -72,20 +72,6 @@ export function readSkipShellState(
     }
   }
   return state;
-}
-
-/**
- * The user's own entries with `command` on the end.
- *
- * A stale `-command` is dropped rather than left to fight the entry being
- * added; anything else the user wrote is preserved in place.
- */
-export function appendSkipShellEntry(
-  userEntries: readonly string[] | undefined,
-  command: string
-): string[] {
-  const kept = (userEntries ?? []).filter((entry) => entry !== `-${command}`);
-  return kept.includes(command) ? kept : [...kept, command];
 }
 
 /**
@@ -102,19 +88,26 @@ export async function ensureSkipShellEntry(
 ): Promise<SkipShellOutcome> {
   const configuration = vscode.workspace.getConfiguration(SKIP_SHELL_SECTION);
 
-  const state = readSkipShellState(command, configuration.get<string[]>(SKIP_SHELL_KEY));
+  // `globalValue`, not the effective value: see the note at the top of the file.
+  const userEntries: unknown = configuration.inspect(SKIP_SHELL_KEY)?.globalValue ?? [];
+  const own = readSkipShellState(command, userEntries);
+  const effective = readSkipShellState(command, configuration.get(SKIP_SHELL_KEY));
+  const state = own === 'opted-out' && effective === 'unregistered' ? own : effective;
   if (state !== 'unregistered') {
     logger.debug('Terminal shortcut needs no change', { command, state });
     return state;
   }
 
-  // `globalValue`, not the effective value: see the note at the top of the file.
-  const userEntries = configuration.inspect<string[]>(SKIP_SHELL_KEY)?.globalValue;
-
   try {
+    if (!Array.isArray(userEntries)) {
+      throw new TypeError('The setting is not a list');
+    }
+    if (own === 'registered') {
+      throw new Error('The workspace has a list of its own');
+    }
     await configuration.update(
       SKIP_SHELL_KEY,
-      appendSkipShellEntry(userEntries, command),
+      [...(userEntries as unknown[]), command],
       vscode.ConfigurationTarget.Global
     );
   } catch (error) {

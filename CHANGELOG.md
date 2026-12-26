@@ -77,6 +77,19 @@ want, and what a paste leaves behind can be cleaned up.**
   of more than 16,384 pixels in width or height, are saved without their metadata
   as well. Pictures in other formats, such as WebP, are refused there, unless they
   are files.
+- An alternative text or a file name with `|` in it no longer ends the cell of a
+  table in Markdown.
+- A link from a document on another drive works when there is a parenthesis in the
+  path of the image.
+- An image file that has been moved or deleted since it was copied is no longer
+  linked to.
+- A PNG image that its metadata turns is saved the right way up. It used to lie on
+  its side, because the metadata is left out.
+- A PNG image with 16 bits for each color keeps them. ClipShot reduced it to 8
+  when it compressed the image again.
+- ClipShot no longer removes `-clipshot.pasteImage` from
+  `terminal.integrated.commandsToSkipShell` in your settings when a workspace has
+  a list of its own, and leaves a value alone that is no list.
 - The texts of the LGPL and the GPL, which apply to the image library that
   ClipShot comes with, are in the package. It only had links to them.
 

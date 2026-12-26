@@ -254,7 +254,10 @@ export class EditorPaste<Answer extends Insertion> implements vscode.Disposable 
     this.onAsked();
     // A failure is for the caller to report; to VS Code it is an empty paste
     const insertion: Insertion = (await this.asked.answer.catch(() => undefined)) ?? { text: '' };
-    this.expected = { document, line: insertion.text.split('\n').find((line) => line !== '') ?? '' };
+    this.expected = {
+      document,
+      line: insertion.text.split(/\r?\n/).find((line) => line !== '') ?? '',
+    };
     return [this.editOf(insertion)];
   }
 
@@ -269,7 +272,7 @@ export class EditorPaste<Answer extends Insertion> implements vscode.Disposable 
     return new vscode.DocumentPasteEdit(snippet ?? text, vscode.l10n.t('Paste image'), this.kind);
   }
 
-  /** Only one line counts, because the lines can be indented on the way. */
+  /** Only one line counts, because the lines can be indented on the way, or end in another way. */
   private watch({ document, contentChanges }: vscode.TextDocumentChangeEvent): void {
     const { expected } = this;
     if (expected === undefined || expected.line === '' || expected.document !== document) {

@@ -6,7 +6,7 @@
  */
 
 import * as vscode from 'vscode';
-import { FileOperationError } from '../core/errors';
+import { FileOperationError, getUserErrorMessage, isFileNotFound } from '../core/errors';
 import type { PasteTrace, ProcessedImage } from '../core/types';
 import { fingerprintOf } from '../image/fingerprint';
 import { moveToTrash } from '../image/trash';
@@ -63,16 +63,34 @@ export async function undoPaste(
     return undefined;
   }
 
-  // The same image can be there a second time, by a copy of the text
-  const kept = mentionedIn(document?.getText() ?? '', saved);
+  const kept: ProcessedImage[] = [];
+  const failures: unknown[] = [];
   for (const image of saved) {
-    if (!kept.includes(image)) {
+    // The same image can be there a second time, by a copy of the text. And it
+    // can get there while the one before it is deleted
+    if (mentionedIn(document?.getText() ?? '', [image]).length > 0) {
+      kept.push(image);
+      continue;
+    }
+    try {
       await discard(image);
+    } catch (error) {
+      // The text for the others is gone as well by now
+      failures.push(error);
     }
   }
-  return kept.length === 0
-    ? undefined
-    : vscode.l10n.t('{0} was kept, because {1} still refers to it', nameOf(kept), documentName);
+
+  const leftover =
+    kept.length === 0
+      ? undefined
+      : vscode.l10n.t('{0} was kept, because {1} still refers to it', nameOf(kept), documentName);
+  if (failures.length > 0) {
+    throw new FileOperationError(
+      failures.map((error) => (error instanceof Error ? error.message : String(error))).join('; '),
+      [...failures.map(getUserErrorMessage), leftover].filter((text) => text !== undefined).join('; ')
+    );
+  }
+  return leftover;
 }
 
 function mentionedIn(text: string, images: readonly ProcessedImage[]): readonly ProcessedImage[] {
@@ -85,17 +103,37 @@ function nameOf(images: readonly ProcessedImage[]): string {
   return images.map(({ relativePath }) => relativePath).join(', ');
 }
 
-/** @returns undefined when the document is no longer there */
+/**
+ * @returns undefined when the document is no longer there
+ * @throws FileOperationError when it is, or may be, and does not open: it can
+ *   still refer to the image
+ */
 async function openDocument(uri: vscode.Uri): Promise<vscode.TextDocument | undefined> {
   const address = uri.toString();
   const open = vscode.workspace.textDocuments.find((document) => document.uri.toString() === address);
   if (open !== undefined || uri.scheme === 'untitled') {
     return open;
   }
-  return vscode.workspace.openTextDocument(uri).then(
-    (document) => document,
-    () => undefined
-  );
+  try {
+    return await vscode.workspace.openTextDocument(uri);
+  } catch (error) {
+    if (await isGone(uri)) {
+      return undefined;
+    }
+    throw new FileOperationError(
+      `Could not open the document: ${error instanceof Error ? error.message : String(error)}`,
+      vscode.l10n.t('{0} could not be opened', vscode.workspace.asRelativePath(uri))
+    );
+  }
+}
+
+async function isGone(uri: vscode.Uri): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.stat(uri);
+    return false;
+  } catch (error) {
+    return isFileNotFound(error);
+  }
 }
 
 /**

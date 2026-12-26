@@ -3,6 +3,7 @@
   "{0} already works in the integrated terminal — clipshot.pasteImage is on terminal.integrated.commandsToSkipShell.": "{0} は統合ターミナルですでに使えます（terminal.integrated.commandsToSkipShell に clipshot.pasteImage があります）。",
   "{0} and {1} more": "{0} ほか {1} 件",
   "{0} could not be changed": "{0} を変更できませんでした",
+  "{0} could not be opened": "{0} を開けませんでした",
   "{0} does not refer to the image any more. Delete {1}?": "{0} はもうこの画像を参照していません。{1} を削除しますか？",
   "{0} has been changed since, and there is no trash for it here": "{0} は保存した後に変更されています。ここにはごみ箱が無いため、削除しませんでした",
   "{0} images saved! Path copied - press {1} to paste: {2}": "画像を {0} 枚保存し、パスをコピーしました。{1} で貼り付けてください: {2}",

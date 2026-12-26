@@ -104,6 +104,19 @@ describe('writeRemoteFile', () => {
     expect(machine.fs.createDirectory).not.toHaveBeenCalled();
   });
 
+  it('writes nothing where it cannot be told whether there is a link', async () => {
+    machine.put(`${FOLDER}/docs`, { type: 'link', to: '/etc' });
+    machine.fs.stat.mockRejectedValueOnce(fileSystemError('Unavailable', 'try again'));
+
+    await expect(write()).rejects.toMatchObject({
+      code: 'FILE_OPERATION_ERROR',
+      message: expect.stringContaining('try again') as string,
+    });
+
+    expect(machine.files()).toEqual({});
+    expect(machine.fs.createDirectory).not.toHaveBeenCalled();
+  });
+
   it('refuses a link that leads nowhere', async () => {
     machine.put(`${FOLDER}/docs`, { type: 'link' });
 

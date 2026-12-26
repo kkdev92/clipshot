@@ -34,6 +34,7 @@ import {
   type EditorPasteLog,
 } from '../helpers/editor-paste';
 import { VALID_GIF_BUFFER } from '../helpers/image-fixtures';
+import { fileSystemError } from '../helpers/remote-machine';
 import { fileUri } from '../helpers/uri';
 import { defaultConfig, openWorkspace } from '../helpers/workspace';
 
@@ -149,6 +150,10 @@ describe('A paste into an editor', () => {
       cleanup: vi.fn().mockResolvedValue(undefined),
     } as never);
     vi.mocked(vscode.workspace.fs.readFile).mockImplementation((uri) => fs.readFile(uri.fsPath));
+    Object.assign(vscode.workspace.fs, {
+      stat: (uri: vscode.Uri) =>
+        fs.stat(uri.fsPath).catch(() => Promise.reject(fileSystemError('FileNotFound'))),
+    });
     vi.mocked(vscode.env.clipboard.writeText).mockResolvedValue(undefined);
     (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = undefined;
     (vscode.window as unknown as { visibleTextEditors: unknown[] }).visibleTextEditors = [];
@@ -348,6 +353,19 @@ describe('A paste into an editor', () => {
       return (await paste({})).result;
     }
 
+    it('inserts once what the document has other line ends for', async () => {
+      config.insert.template = '<figure>\r\n${url}\r\n</figure>';
+      const document = createDocument(fileUri(path.join(root, 'README.md')), 'markdown');
+      const editor = createEditor(document);
+      (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = editor;
+
+      const { result, log } = await paste(screenshot(await createImage('png')), { document });
+
+      expect(log.inserted).toEqual(['<figure>\n./.clipshot/shot_001.png\n</figure>']);
+      expect(editor.typed).toEqual([]);
+      expect(result.destination).toBe('editor');
+    });
+
     it('hands over a snippet when the alternative text is to be selected', async () => {
       config.insert.selectAlt = true;
 
@@ -401,11 +419,12 @@ describe('A paste into an editor', () => {
 
     it('goes on without the size of an image that cannot be read', async () => {
       config.insert.template = '${fileName} ${width}x${height}';
-      const gone = fileUri(path.join(root, 'gone.png'));
+      const damaged = path.join(root, 'damaged.png');
+      await fs.writeFile(damaged, 'no image');
 
-      const { log } = await paste({ uriList: [gone.toString()] });
+      const { log } = await paste({ uriList: [fileUri(damaged).toString()] });
 
-      expect(log.inserted).toEqual(['gone.png x']);
+      expect(log.inserted).toEqual(['damaged.png x']);
     });
   });
 
@@ -576,6 +595,15 @@ describe('A paste into an editor', () => {
     });
   });
 
+  it('is an ordinary paste where ClipShot is turned off for the document', async () => {
+    const { log } = await paste(screenshot(await createImage('png')), {
+      configFor: () => ({ ...config, enabled: false }),
+    });
+
+    expect(log).toEqual({ inserted: [OWN_IMAGE_PASTE], commands: [PASTE_AS, PASTE] });
+    expect(await savedNames()).toEqual([]);
+  });
+
   // VS Code ends a paste as soon as the text or the cursor moves
   // The text and the image are what an undo takes back, wherever they went
   describe('that can be taken back', () => {
@@ -674,6 +702,31 @@ describe('A paste into an editor', () => {
       expect(other.typed).toEqual([]);
       expect(result.destination).toBe('editor');
       expect(await savedNames()).toEqual(['shot_001.png']);
+    });
+
+    it.each([
+      ['moved out of a link', '![Overview](|)', [0, 13, 0, 13], '![shot_001.png]('],
+      ['moved into a link', '|![Overview]()', [0, 12, 0, 12], './.clipshot/shot_001.png'],
+      ['selected something else', '|one| two', [0, 4, 0, 7], '![two]('],
+    ] as const)('writes the reference for where the cursor is: %s', async (_case, marked, now, text) => {
+      const { document, range } = createPlace(
+        fileUri(path.join(root, 'README.md')),
+        'markdown',
+        marked
+      );
+      const editor = createEditor(document, [new vscode.Range(now[0], now[1], now[2], now[3])]);
+
+      const { result } = await paste(screenshot(await createImage('png')), {
+        document,
+        ranges: [range],
+        interruption: () => {
+          (vscode.window as { activeTextEditor?: unknown }).activeTextEditor = editor;
+        },
+      });
+
+      expect(editor.typed).toEqual([expect.stringContaining(text)]);
+      expect(editor.typed[0]!.startsWith(text)).toBe(true);
+      expect(result.insertedText).toBe(editor.typed[0]);
     });
 
     it('leaves the reference on the clipboard when the document is no longer shown', async () => {
@@ -1135,6 +1188,20 @@ describe('A paste into an editor', () => {
         linked: [{ relativePath: './images/logo.png', fileName: 'logo.png' }],
       });
       expect(await savedNames()).toEqual([]);
+    });
+
+    it('does not link to a file that has been moved away since', async () => {
+      const gone = fileUri(path.join(root, 'gone.png'));
+
+      const { result, log } = await paste({ uriList: [gone.toString()] });
+      expect(result.success).toBe(false);
+      expect(log.inserted).toEqual([]);
+
+      // Its data can have come along
+      const data = await createImage('png');
+      const copied = await paste({ files: [{ mimeType: 'image/png', data, uri: gone }] });
+      expect(copied.log.inserted).toEqual(['![shot_001.png](./.clipshot/shot_001.png)']);
+      expect(copied.result).toMatchObject({ success: true, linked: [] });
     });
 
     it('reads a file from elsewhere when only its address was copied', async () => {
