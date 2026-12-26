@@ -10,6 +10,7 @@
  * - Verifies bundleDependencies matches dependencies
  * - Checks all required modules exist in VSIX
  * - Checks that the fallback of sharp has the version of sharp
+ * - Loads sharp, with the binary of the target where this computer can run it
  * - Checks the files the manifest names, and its texts in other languages
  * - Checks that every package in the VSIX is in THIRD_PARTY_LICENSES.md, and
  *   that the license texts it links to are there
@@ -27,7 +28,7 @@
 import { execFileSync, execSync } from 'child_process';
 import { existsSync, mkdtempSync, rmSync, readdirSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -305,12 +306,29 @@ function testSharpLoad(extractDir) {
     //
     // Without a shell: cmd.exe ends a command at the first line break. A script of
     // several lines did nothing there, and the check passed whatever was missing.
-    execFileSync(process.execPath, ['-e', `require(${JSON.stringify(sharpPath)})`], {
+    const script = `
+      require(${JSON.stringify(sharpPath)});
+      console.log(Object.keys(require.cache).filter(file => file.endsWith('.node')).join());
+    `;
+    const loaded = execFileSync(process.execPath, ['-e', script], {
       stdio: 'pipe',
       cwd: extensionDir,
-    });
+      encoding: 'utf-8',
+    }).trim();
 
-    console.log('  ✓ sharp module loads successfully');
+    // When the binary does not load, sharp uses its fallback and reports nothing.
+    // On a computer of the target that is a broken package, and on any other the
+    // only way to load it.
+    const host = `${process.platform}-${process.arch}`;
+    const binary = TARGET_TO_SHARP_BINARY[host];
+    if (loaded.split(sep).join('/').includes(`/${binary}/`)) {
+      console.log(`  ✓ sharp module loads, with ${binary}`);
+    } else if (targetPlatform && targetPlatform !== host) {
+      console.log(`  ✓ sharp module loads, with its fallback: ${host} cannot run the binary for ${targetPlatform}`);
+    } else {
+      console.log(`  ✗ sharp module loads, but not with ${binary}`);
+      return { success: false, error: `${binary} does not load, and sharp used its fallback` };
+    }
     return { success: true };
   } catch (error) {
     const errorMessage = error.stderr?.toString() || error.message;

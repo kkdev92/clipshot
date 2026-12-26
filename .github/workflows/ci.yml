@@ -12,9 +12,19 @@ on:
 permissions:
   contents: read
 
+# Only the newest commit of a pull request, or of main, is worth a runner. A
+# branch has to be up to date before it is merged, so the commits of main that
+# lose their run here were tested as pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The names of the jobs are the required checks of main. They name what is
+# tested and not the runner, so that a change of runner leaves them alone.
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -37,13 +47,27 @@ jobs:
       - name: Type check tests
         run: npm run typecheck:test
 
+  # The unit tests and the ones in test/integration, in one run.
+  #
+  # macOS is an Intel runner. GitHub is often short of Apple silicon ones: a job
+  # waits for 15 minutes, and is then cancelled without having run. Nothing in
+  # these tests depends on the processor, apart from sharp, which
+  # apple-silicon.yml covers.
   unit-test:
+    name: unit-test (${{ matrix.name }})
     needs: lint
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-15-intel
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -57,34 +81,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run unit tests with coverage
+      - name: Run the tests with coverage
         run: npm run test:coverage
 
-  integration-test:
-    needs: unit-test
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24.x
-          check-latest: true
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run integration tests
-        run: npm run test:integration
-
   build:
-    needs: [unit-test, integration-test]
+    name: build (${{ matrix.target }})
+    needs: lint
     strategy:
       fail-fast: false
       matrix:
@@ -94,8 +96,6 @@ jobs:
             target: linux-x64
           - os: macos-15-intel
             target: darwin-x64
-          - os: macos-latest
-            target: darwin-arm64
           - os: windows-latest
             target: win32-x64
           # Cross-platform builds (binary comes from the lockfile)
@@ -105,7 +105,11 @@ jobs:
           - os: windows-latest
             target: win32-arm64
             cross: true
+          - os: ubuntu-latest
+            target: darwin-arm64
+            cross: true
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -119,7 +123,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Native targets get their sharp binary from `npm ci`. The two cross
+      # Native targets get their sharp binary from `npm ci`. The cross
       # targets need one npm will not install, because it does not match the
       # host's os/cpu — so it is taken straight out of the lockfile, tarball
       # and sha512 alike. A hash that does not match fails the build, and

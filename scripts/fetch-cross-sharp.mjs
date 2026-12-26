@@ -3,9 +3,9 @@
  *
  * ClipShot ships one VSIX per target, each carrying only its own platform's
  * sharp binary. On a runner building for its own platform, `npm ci` puts that
- * binary in place. The two cross targets — `linux-arm64` built on x64 Linux and
- * `win32-arm64` built on x64 Windows — need a binary npm will not install,
- * because it does not match the host's `os`/`cpu`.
+ * binary in place. The cross targets — `linux-arm64` and `darwin-arm64` built
+ * on x64 Linux, and `win32-arm64` built on x64 Windows — need a binary npm will
+ * not install, because it does not match the host's `os`/`cpu`.
  *
  * This used to be `npm install --cpu=… --os=… sharp@<version-from-lockfile>`.
  * Two problems with that, both real:
