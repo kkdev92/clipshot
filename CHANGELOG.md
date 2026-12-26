@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.13.0] - 2026-12-25
+## [0.13.0] - 2026-12-26
 
 **Every document gets a reference of its own kind, images go into the folders you
 want, and what a paste leaves behind can be cleaned up.**
@@ -93,7 +93,7 @@ want, and what a paste leaves behind can be cleaned up.**
 - The texts of the LGPL and the GPL, which apply to the image library that
   ClipShot comes with, are in the package. It only had links to them.
 
-## [0.12.0] - 2026-12-25
+## [0.12.0] - 2026-12-26
 
 **ClipShot works in a remote window: it takes the image from the clipboard of
 your computer, and saves it into the workspace in the container, in WSL or on
