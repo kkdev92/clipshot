@@ -59,6 +59,14 @@ describe('referTo', () => {
     expect(formatReference(IMAGE, insertAs('auto'), documentOf(language))).toBe(expected);
   });
 
+  it('has no character in a link that divides the cells of a table', () => {
+    const image = toImageFile(remoteUri('/home/a|b.png'), remoteUri('/home'));
+
+    expect(
+      formatReference(image, insertAs('markdown'), documentOf('markdown', remoteUri('/home/a.md')))
+    ).toBe('![a\\|b.png](./a%7Cb.png)');
+  });
+
   it('is the plain path without a document', () => {
     expect(formatReference(IMAGE, insertAs('auto'))).toBe(PATH);
   });
@@ -230,6 +238,8 @@ describe('referTo, where a reference has been started', () => {
     ['markdown', '![Overview](|../old.png|)', UP],
     ['markdown', '<img alt="Overview" src="|" />', UP],
     ['html', "<img src='|../old.png|'>", UP],
+    ['html', '<img src = "|" alt="">', UP],
+    ['html', "<img SRC= '|../old.png|'>", UP],
     ['asciidoc', 'See image:|[Overview]', UP],
     ['asciidoc', 'image::|[]', UP],
     ['restructuredtext', '.. figure:: |', UP],
@@ -244,6 +254,13 @@ describe('referTo, where a reference has been started', () => {
     expect(pasteAt('restructuredtext', '.. image:: |', {}, [OTHER]).text).toBe(
       '../my\\ shots/a\\ [b].png'
     );
+  });
+
+  it('does not end a value in single quotes early', () => {
+    const image = toImageFile(fileUri("/workspace/O'Brien.png"), fileUri('/workspace'));
+
+    expect(pasteAt('html', "<img src='|'>", {}, [image]).text).toBe('../O&#39;Brien.png');
+    expect(pasteAt('html', '<img src="|">', {}, [image]).text).toBe("../O'Brien.png");
   });
 
   it('is only the path whatever format or template is set', () => {
@@ -266,6 +283,7 @@ describe('referTo, in place of something selected', () => {
     ['markdown', '|System overview|', `![System overview](${UP})`],
     ['markdown', '| TCP/IP [layers] |', `![TCP/IP \\[layers\\]](${UP})`],
     ['markdown', '|![Old \\[1\\]](../old (1).png)|', `![Old \\[1\\]](${UP})`],
+    ['markdown', '|![A \\| B](../old.png)|', `![A \\| B](${UP})`],
     ['markdown', '|![](../old.png)|', `![](${UP})`],
     ['markdown', '|<img src="a.png" alt="A &amp; B">|', `![A & B](${UP})`],
     ['html', '|<img alt=\'A &amp; B\' src="a.png">|', `<img src="${UP}" alt="A &amp; B" />`],

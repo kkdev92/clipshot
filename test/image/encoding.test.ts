@@ -92,6 +92,30 @@ describe('Encoding an image', () => {
       expect(await sharp(bytes).raw().toBuffer()).toEqual(await tiles(40, 20).raw().toBuffer());
     });
 
+    it('turns a PNG the way up that its metadata says, before that is left out', async () => {
+      const image = await tiles(40, 20).withMetadata({ orientation: 6 }).png().toBuffer();
+
+      const { bytes, dimensions } = await save(image);
+
+      expect(dimensions).toEqual({ width: 20, height: 40 });
+      expect(await sharp(bytes).raw().toBuffer()).toEqual(
+        await sharp(await tiles(40, 20).png().toBuffer()).rotate(90).raw().toBuffer()
+      );
+      expect((await sharp(bytes).metadata()).orientation).toBeUndefined();
+    });
+
+    it('does not take colors away from a PNG with 16 bits for each', async () => {
+      const deep = Buffer.from(new Uint16Array(64 * 32 * 3).map((_, at) => at * 7).buffer);
+      const image = await sharp(deep, { raw: { width: 64, height: 32, channels: 3, depth: 'ushort' } } as never)
+        .toColourspace('rgb16')
+        .png({ compressionLevel: 1 })
+        .toBuffer();
+      expect(isFastCompressedPng(image)).toBe(true);
+      expect((await sharp(image).metadata()).depth).toBe('ushort');
+
+      expect((await save(image)).bytes.equals(image)).toBe(true);
+    });
+
     it('compresses a PNG again that was written in a hurry', async () => {
       const image = await tiles(400, 300).png({ compressionLevel: 1 }).toBuffer();
       expect(isFastCompressedPng(image)).toBe(true);
@@ -208,6 +232,18 @@ describe('Encoding an image', () => {
       // Shown upright it is 20 by 40, and the height is what is over
       expect(dimensions).toEqual({ width: 15, height: 30 });
       expect(format).toBe('jpeg');
+    });
+
+    it('goes by the height and the width that a PNG is shown with', async () => {
+      const image = await tiles(40, 20).withMetadata({ orientation: 6 }).png().toBuffer();
+      const within = (maxWidth: number, maxHeight: number): ReturnType<typeof save> =>
+        save(image, { isFile: true, resizeMode: 'fit', maxWidth, maxHeight });
+
+      expect((await within(1000, 30)).dimensions).toEqual({ width: 15, height: 30 });
+
+      const { bytes, dimensions } = await within(30, 60);
+      expect(bytes).toEqual(image);
+      expect(dimensions).toEqual({ width: 20, height: 40 });
     });
 
     it('leaves one alone that is within them', async () => {

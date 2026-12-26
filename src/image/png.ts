@@ -11,6 +11,7 @@
 
 import { LIMITS, PNG_SIGNATURE } from '../core/constants';
 import type { ImageDimensions } from '../core/types';
+import { orientationIn } from './exif';
 
 /** Length and type before the data of a chunk, checksum after it. */
 const CHUNK_OVERHEAD = 12;
@@ -79,8 +80,14 @@ function readChunks(buffer: Buffer): readonly Chunk[] | null {
   return null;
 }
 
+/** Which way up the image is, which a PNG can say in the same words as a photo. */
+function orientationOf(buffer: Buffer): number {
+  const exif = readChunks(buffer)?.find(({ type }) => type === 'eXIf');
+  return exif === undefined ? 1 : orientationIn(buffer.subarray(exif.start + 8, exif.end - 4));
+}
+
 /**
- * Width and height from the header chunk
+ * Width and height of the image as it is shown
  *
  * @param buffer - Image data
  * @returns The dimensions, or null when the data is not a PNG or names a size
@@ -94,7 +101,12 @@ export function readPngDimensions(buffer: Buffer): ImageDimensions | null {
   const width = buffer.readUInt32BE(16);
   const height = buffer.readUInt32BE(20);
   const isInRange = (size: number): boolean => size > 0 && size <= LIMITS.MAX_IMAGE_DIMENSION;
-  return isInRange(width) && isInRange(height) ? { width, height } : null;
+  if (!isInRange(width) || !isInRange(height)) {
+    return null;
+  }
+  // From 5 to 8 it lies on its side
+  const orientation = orientationOf(buffer);
+  return orientation >= 5 && orientation <= 8 ? { width: height, height: width } : { width, height };
 }
 
 /**
@@ -102,11 +114,11 @@ export function readPngDimensions(buffer: Buffer): ImageDimensions | null {
  *
  * @param buffer - Image data
  * @returns The image, or null when it is not a PNG that can be taken as it is:
- *   it is damaged, too large, or holds a chunk that a decoder must understand
- *   and this function does not
+ *   it is damaged, too large, not the right way up without its metadata, or
+ *   holds a chunk that a decoder must understand and this function does not
  */
 export function stripPng(buffer: Buffer): StrippedPng | null {
-  const dimensions = readPngDimensions(buffer);
+  const dimensions = orientationOf(buffer) === 1 ? readPngDimensions(buffer) : null;
   const stripped = dimensions && pngWithoutMetadata(buffer);
   return stripped && { buffer: stripped, dimensions };
 }
@@ -138,6 +150,12 @@ export function pngWithoutMetadata(buffer: Buffer): Buffer | null {
     PNG_SIGNATURE,
     ...kept.map((chunk) => buffer.subarray(chunk.start, chunk.end)),
   ]);
+}
+
+/** Whether there are 16 bits for each color of a pixel, where Sharp writes 8. */
+export function hasDeepColors(buffer: Buffer): boolean {
+  // After the signature, the length and type of IHDR, and the two sizes
+  return isPng(buffer) && buffer[24] === 16;
 }
 
 /**

@@ -60,7 +60,7 @@ export function selectedAlt({ document, range }: InsertPlace): string | undefine
   }
   const markdown = MARKDOWN_IMAGE.exec(text)?.[1];
   if (markdown !== undefined) {
-    return markdown.replace(/\\([\\[\]])/g, '$1');
+    return markdown.replace(/\\([\\[\]|])/g, '$1');
   }
   const html = HTML_IMAGE.exec(text)?.[2];
   if (html !== undefined) {

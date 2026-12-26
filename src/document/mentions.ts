@@ -33,7 +33,7 @@ const NAMED: ReadonlyMap<string, string> = new Map([
  */
 const UNKNOWN = String.fromCharCode(0xffff);
 
-/** A name without an extension, which LaTeX adds to it. */
+/** A name without an extension. LaTeX adds one, and which one is up to its settings. */
 const LATEX_NAME = /\{([^{}\r\n]*)\}/g;
 
 /** Looks for the names of images in one text after the other. */
@@ -93,14 +93,15 @@ export class MentionSearch {
   }
 
   private searchLatex(text: string): void {
-    const names = new Map(
-      [...this.missing].flatMap(([tail, ends]) =>
-        [...ends].map((name) => [name.slice(0, name.lastIndexOf('.')), [tail, name]] as const)
-      )
-    );
+    const names = new Map<string, (readonly [tail: string, name: string])[]>();
+    for (const [tail, ends] of this.missing) {
+      for (const name of ends) {
+        const bare = name.slice(0, name.lastIndexOf('.'));
+        names.set(bare, [...(names.get(bare) ?? []), [tail, name]]);
+      }
+    }
     for (const [, path = ''] of text.matchAll(LATEX_NAME)) {
-      const match = names.get(path.slice(path.lastIndexOf('/') + 1).trim());
-      if (match !== undefined) {
+      for (const match of names.get(path.slice(path.lastIndexOf('/') + 1).trim()) ?? []) {
         this.found(...match);
       }
     }

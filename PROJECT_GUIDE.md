@@ -245,7 +245,7 @@ execFile('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded]);
 - The saved image, and every folder created for it, is checked to be inside the workspace before it is written. In a window without a workspace folder, the folder of the document takes its place
 - `realpath()` resolves symbolic links in the part of the path that already exists, so a link cannot lead the image outside the workspace
 - A save directory that leads outside the workspace, through `..` or otherwise, is refused when the image is saved. One whose `..` stays inside the workspace resolves to the folder it names
-- In a remote window the workspace is reached through `vscode.workspace.fs`, which tells that something is a symbolic link but not where it leads. A save directory with a link on the way to it is refused there (`src/image/remote-file.ts`)
+- In a remote window the workspace is reached through `vscode.workspace.fs`, which tells that something is a symbolic link but not where it leads. A save directory with a link on the way to it, or with a folder that VS Code fails to look at, is refused there (`src/image/remote-file.ts`)
 
 ```typescript
 // Path validation (src/security/path-validator.ts, simplified)
@@ -259,9 +259,9 @@ if (relative.startsWith('..') || path.isAbsolute(relative)) {
 
 ### Deleting Images
 
-- A paste that is taken back deletes the images it has saved and no other, and only if the document does not mention them any more
+- A paste that is taken back deletes the images it has saved and no other, and only if the document does not mention them any more. If the document does not open, nothing is deleted
 - The list of unused images starts with nothing selected, and nothing is deleted that is not selected in it
-- That list has no image from outside the workspace folder, whatever the save directory says, and none that is reached through a symbolic link
+- That list has no image from outside the workspace folder, whatever the save directory says, and none that is reached through a symbolic link, or through a folder that VS Code fails to look at
 - A file goes to the trash. Where there is none, the list asks before it deletes for good, and taking a paste back deletes only what is still the file that was saved
 
 ### Secure Temporary Files

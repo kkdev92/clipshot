@@ -97,8 +97,9 @@ async function listNames(directory: vscode.Uri): Promise<ReadonlySet<string>> {
  *
  * A symbolic link can lead out of the workspace. On this machine the real path
  * tells; VS Code only says that something is a link, not where it leads. So a
- * link on the way to the folder is refused, wherever it goes. The workspace
- * folder itself can be one: that is what the user opened.
+ * link on the way to the folder is refused, wherever it goes, and so is what
+ * cannot be told from one. The workspace folder itself can be one: that is what
+ * the user opened.
  */
 async function prepareDirectory(folder: vscode.Uri, directory: vscode.Uri): Promise<void> {
   const steps = await stepsTo(folder, directory);
@@ -120,16 +121,24 @@ async function prepareDirectory(folder: vscode.Uri, directory: vscode.Uri): Prom
     );
   }
 
+  const unknown = steps.find(({ problem }) => problem !== undefined);
+  if (unknown !== undefined) {
+    throw notReady(unknown.path, unknown.problem);
+  }
+
   const last = steps.at(-1);
   if (last !== undefined && last.type === undefined) {
     try {
-      // When it is there but not readable, this says so
       await vscode.workspace.fs.createDirectory(directory);
     } catch (error) {
-      throw new FileOperationError(
-        `Failed to create '${last.path}': ${error instanceof Error ? error.message : String(error)}`,
-        vscode.l10n.t('Failed to create the folder for the image')
-      );
+      throw notReady(last.path, error);
     }
   }
+}
+
+function notReady(path: string, error: unknown): FileOperationError {
+  return new FileOperationError(
+    `Failed to create '${path}': ${error instanceof Error ? error.message : String(error)}`,
+    vscode.l10n.t('Failed to create the folder for the image')
+  );
 }

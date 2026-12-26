@@ -153,6 +153,18 @@ describe.each(['VS Code', 'a clipboard tool'])('Paste references, with the image
     expect(resolveFrom(documentPath, image['src']!)).toBe(await savedImage(root));
   });
 
+  it('stays in one cell of a table', async () => {
+    config.insert.altSource = 'literal';
+    config.insert.altLiteral = 'before | after';
+    const documentPath = path.join(root, 'notes.md');
+
+    const reference = await pasteInto(documentPath, 'markdown');
+
+    const image = await imageIn(`| One | Two |\n| --- | --- |\n| ${reference} | x |\n`, 'markdown');
+    expect(image['alt']).toBe('before | after');
+    expect(resolveFrom(documentPath, image['src']!)).toBe(await savedImage(root));
+  });
+
   it('saves into the folder that holds the document, in a multi-root workspace', async () => {
     const first = path.join(root, 'first');
     const second = path.join(root, 'second');
@@ -173,6 +185,7 @@ describe.each(['VS Code', 'a clipboard tool'])('Paste references, with the image
       // Outside every workspace folder, on whichever drive the workspace is not
       const drive = path.parse(root).root.toUpperCase().startsWith('D') ? 'E:\\' : 'D:\\';
       const documentPath = path.join(drive, 'notes', 'guide.md');
+      config.fileName.pattern = 'a) (b (${seq3}';
 
       const image = await imageIn(await pasteInto(documentPath, 'markdown'), 'markdown');
 

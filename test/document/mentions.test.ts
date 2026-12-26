@@ -80,6 +80,11 @@ describe('MentionSearch', () => {
     expect(search.isDone).toBe(true);
   });
 
+  it('finds every file that LaTeX can take for a name without an extension', () => {
+    const names = ['shot.png', 'shot.jpg', 'other.png'];
+    expect(mentions('\\includegraphics{figs/shot}', ...names)).toEqual(['shot.png', 'shot.jpg']);
+  });
+
   it('tells apart names that end the same', () => {
     expect(mentions('one 1.png', 'one 1.png', 'two 1.png')).toEqual(['one 1.png']);
   });

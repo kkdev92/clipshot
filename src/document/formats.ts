@@ -45,7 +45,7 @@ export const FORMATS: Readonly<Record<ReferenceFormat, Format>> = {
     reference: ({ path, alt }) => withAlt('![', escapeMarkdownText(alt), `](${path})`),
   },
   html: {
-    beforePath: /\bsrc=["']$/i,
+    beforePath: /\bsrc\s*=\s*["']$/i,
     pathIn: ({ url }) => escapeHtmlAttribute(url),
     reference: ({ path, alt }) =>
       withAlt(`<img src="${path}" alt="`, escapeHtmlAttribute(alt), '" />'),
@@ -131,12 +131,13 @@ export function withAlt(before: string, alt: string, after: string): TextPart {
 }
 
 /**
- * Escape Markdown link text: the brackets that would end it early, and the
- * backslash that escapes them. Other punctuation cannot break the image, and
- * escaping it would scatter backslashes through every file name.
+ * Escape Markdown link text: the brackets that would end it early, the bar that
+ * would end the cell of a table, and the backslash that escapes them. Other
+ * punctuation cannot break the image, and escaping it would scatter backslashes
+ * through every file name.
  */
 function escapeMarkdownText(text: string): string {
-  return text.replace(/[\\[\]]/g, '\\$&');
+  return text.replace(/[\\[\]|]/g, '\\$&');
 }
 
 /**

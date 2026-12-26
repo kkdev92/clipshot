@@ -51,7 +51,10 @@ export function referTo(
   const started = formatOfStartedReference(language, around);
   if (started !== undefined && images.length === 1) {
     const { pathIn } = FORMATS[started];
-    return { text: images.map((image) => pathIn(pathFrom(document, image))).join('') };
+    const path = images.map((image) => pathIn(pathFrom(document, image))).join('');
+    // The references of ClipShot have double quotes, and an apostrophe is fine there
+    const isInSingleQuotes = started === 'html' && around.before.endsWith("'");
+    return { text: isInSingleQuotes ? path.replaceAll("'", '&#39;') : path };
   }
 
   const template = document === undefined ? null : insert.template;
@@ -201,8 +204,8 @@ function pathFrom(document: vscode.TextDocument | undefined, image: ImageFile): 
     path: image.absolutePath.replace(/\\/g, '/'),
     url:
       image.uri.scheme === 'file'
-        ? pathToFileURL(image.absolutePath).href
-        : pathToFileURL(image.uri.path, { windows: false }).href,
+        ? encodeFileUrl(pathToFileURL(image.absolutePath))
+        : encodeFileUrl(pathToFileURL(image.uri.path, { windows: false })),
   };
 }
 
@@ -210,19 +213,27 @@ function pathFrom(document: vscode.TextDocument | undefined, image: ImageFile): 
  * Percent-encode what a link cannot carry as it is
  *
  * Whitespace and control characters end a Markdown link destination, and so
- * does a parenthesis without its pair; `<` and `>` delimit one, `&` starts a
- * character reference, and `%`, `#` and `?` would be read as an escape, a
- * fragment and a query. Everything else, non-ASCII included, is left readable.
+ * does a parenthesis without its pair; `<` and `>` delimit one, `|` ends the
+ * cell of a table, `&` starts a character reference, and `%`, `#` and `?` would
+ * be read as an escape, a fragment and a query. Everything else, non-ASCII
+ * included, is left readable.
  */
 function encodeLinkPath(linkPath: string): string {
-  return linkPath.replace(/[\s\p{Cc}%#?()<>&]/gu, (character) => {
-    switch (character) {
-      case '(':
-        return '%28';
-      case ')':
-        return '%29';
-      default:
-        return encodeURIComponent(character);
-    }
-  });
+  return linkPath.replace(/[\s\p{Cc}%#?()<>&|]/gu, percentEncode);
+}
+
+/** A URL is encoded already, but not what only Markdown has a meaning for. */
+function encodeFileUrl({ href }: URL): string {
+  return href.replace(/[()&|]/g, percentEncode);
+}
+
+function percentEncode(character: string): string {
+  switch (character) {
+    case '(':
+      return '%28';
+    case ')':
+      return '%29';
+    default:
+      return encodeURIComponent(character);
+  }
 }

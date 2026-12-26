@@ -123,6 +123,11 @@ export class PlatformNotSupportedError extends ClipShotError {
   }
 }
 
+/** Whether VS Code has found nothing at an address, and not failed to look. */
+export function isFileNotFound(error: unknown): boolean {
+  return (error as Partial<vscode.FileSystemError> | undefined)?.code === 'FileNotFound';
+}
+
 /**
  * Error thrown when there is no folder an image could go into
  */

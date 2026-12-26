@@ -353,6 +353,9 @@ are not looked into, so have a look at the list before you delete anything:
 
 - `node_modules`, `.git`, and what `files.exclude` hides in your settings
 - Files over 20 MB, and ones that cannot be read. The list says how many there were
+- Names with letters outside ASCII in a file that is not in UTF-8, unless
+  `files.encoding` or `files.autoGuessEncoding` tells VS Code the encoding. The
+  list counts such a file as one that could not be read
 - Files that are no text, such as a PDF or a Word document
 - Anything outside the workspace, and the other branches of a repository. An image
   that only a document there mentions is in the list

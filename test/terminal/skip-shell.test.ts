@@ -16,7 +16,6 @@ import * as vscode from 'vscode';
 import {
   SKIP_SHELL_KEY,
   SKIP_SHELL_SECTION,
-  appendSkipShellEntry,
   describeSkipShellOutcome,
   ensureSkipShellEntry,
   readSkipShellState,
@@ -59,24 +58,6 @@ describe('readSkipShellState', () => {
   it('lets the last mention win, as VS Code does when it replays the list', () => {
     expect(readSkipShellState(COMMAND, [`-${COMMAND}`, COMMAND])).toBe('registered');
     expect(readSkipShellState(COMMAND, [COMMAND, `-${COMMAND}`])).toBe('opted-out');
-  });
-});
-
-describe('appendSkipShellEntry', () => {
-  it('appends to an unset value', () => {
-    expect(appendSkipShellEntry(undefined, COMMAND)).toEqual([COMMAND]);
-  });
-
-  it('keeps what the user already wrote, in order', () => {
-    expect(appendSkipShellEntry(['x', 'y'], COMMAND)).toEqual(['x', 'y', COMMAND]);
-  });
-
-  it('does not add a second copy', () => {
-    expect(appendSkipShellEntry(['x', COMMAND], COMMAND)).toEqual(['x', COMMAND]);
-  });
-
-  it('drops a stale removal rather than leaving it to fight the entry', () => {
-    expect(appendSkipShellEntry(['x', `-${COMMAND}`], COMMAND)).toEqual(['x', COMMAND]);
   });
 });
 
@@ -149,6 +130,37 @@ describe('ensureSkipShellEntry', () => {
     await expect(ensureSkipShellEntry(COMMAND, logger)).resolves.toBe('opted-out');
     expect(configuration.update).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['taken it off', [`-${COMMAND}`, 'my.command'], 'opted-out'],
+    ['put it on', ['my.command', COMMAND], 'failed'],
+  ])('writes nothing when the user has %s, and a workspace has a list of its own', async (_case, globalValue, outcome) => {
+    const configuration: Configuration = {
+      get: vi.fn().mockReturnValue([]),
+      inspect: vi.fn().mockReturnValue({ globalValue }),
+      update: vi.fn(),
+    };
+    useConfiguration(configuration);
+
+    await expect(ensureSkipShellEntry(COMMAND, logger)).resolves.toBe(outcome);
+    expect(configuration.update).not.toHaveBeenCalled();
+  });
+
+  it.each([[42], ['workbench.action.quickOpen'], [{ a: 1 }]])(
+    'leaves a setting alone that is no list: %j',
+    async (value) => {
+      const configuration: Configuration = {
+        get: vi.fn().mockReturnValue(value),
+        inspect: vi.fn().mockReturnValue({ globalValue: value }),
+        update: vi.fn(),
+      };
+      useConfiguration(configuration);
+
+      await expect(ensureSkipShellEntry(COMMAND, logger)).resolves.toBe('failed');
+      expect(configuration.update).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalled();
+    }
+  );
 
   it('reports a failed write instead of throwing', async () => {
     const configuration: Configuration = {

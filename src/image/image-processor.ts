@@ -22,7 +22,13 @@ import { fingerprintOf } from './fingerprint';
 import { PathGenerator } from './path-generator';
 import { FileWriter } from './file-writer';
 import { jpegWithoutMetadata } from './jpeg';
-import { isFastCompressedPng, pngWithoutMetadata, readPngDimensions, stripPng } from './png';
+import {
+  hasDeepColors,
+  isFastCompressedPng,
+  pngWithoutMetadata,
+  readPngDimensions,
+  stripPng,
+} from './png';
 import { writeRemoteFile } from './remote-file';
 import { documentVariables, resolveDirectory, timeVariables } from './variables';
 
@@ -335,7 +341,8 @@ export class ImageProcessor {
       const isWorthwhile =
         options.isFile !== true &&
         format === 'png' &&
-        (options.pngPalette === true || isFastCompressedPng(received.buffer));
+        (options.pngPalette === true ||
+          (isFastCompressedPng(received.buffer) && !hasDeepColors(received.buffer)));
       return isWorthwhile ? this.compressAgain(received, options) : received;
     }
 
@@ -567,7 +574,7 @@ export class ImageProcessor {
     if (source !== options.format) {
       this.logger?.warn(`Saving the image as ${source}: converting it to ${options.format} needs Sharp`);
     }
-    return { buffer: image, dimensions: readPngDimensions(buffer), format: source };
+    return { buffer: image, dimensions: readPngDimensions(image), format: source };
   }
 
   /** What is saved of an image as it is, or null when it has to be converted. */

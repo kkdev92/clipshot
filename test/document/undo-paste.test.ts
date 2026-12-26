@@ -10,6 +10,7 @@ import { undoPaste } from '../../src/document/undo-paste';
 import { fingerprintOf } from '../../src/image/fingerprint';
 import { toImageFile } from '../../src/image/image-file';
 import { change, createDocument, openDocuments, type TestDocument } from '../helpers/document';
+import { fileSystemError } from '../helpers/remote-machine';
 import { fileUri, remoteUri } from '../helpers/uri';
 
 const FOLDER = fileUri('/workspace');
@@ -275,12 +276,78 @@ describe('undoPaste', () => {
     ])('asks as well when the document %s', async (_case, uri) => {
       openDocuments();
       vi.mocked(vscode.workspace.openTextDocument).mockRejectedValue(new Error('no such file'));
+      stat.mockRejectedValue(fileSystemError('FileNotFound'));
 
       await undoPaste(traceOf({ document: uri }), ask);
 
       expect(ask).toHaveBeenCalledTimes(1);
       expect(vscode.workspace.openTextDocument).toHaveBeenCalledTimes(uri === DOCUMENT ? 1 : 0);
     });
+
+    it.each([
+      ['is there', () => stat.mockResolvedValue({ size: 1 })],
+      ['cannot be reached', () => stat.mockRejectedValue(fileSystemError('Unavailable'))],
+    ])('does not say so of a document that %s and does not open', async (_case, arrange) => {
+      openDocuments();
+      vi.mocked(vscode.workspace.openTextDocument).mockRejectedValue(new Error('busy'));
+      arrange();
+      ask.mockResolvedValue(true);
+
+      await expect(undoPaste(traceOf(), ask)).rejects.toMatchObject({
+        userMessage: expect.stringContaining('could not be opened') as string,
+      });
+
+      expect(ask).not.toHaveBeenCalled();
+      expect(deleted()).toEqual([]);
+    });
+  });
+
+  it('leaves the indentation alone that comes after a text with a line end', async () => {
+    const text = '<img src="../.clipshot/shot.png">\n';
+    // Nobody has followed it, so it is looked for
+    const document = open(`Title\n${text}    code\n`);
+
+    await undoPaste(traceOf({ text }), ask);
+
+    expect(document.getText()).toBe('Title\n    code\n');
+    expect(deleted()).toEqual(['shot.png']);
+  });
+
+  it('takes the indentation away that VS Code has given to what comes after', async () => {
+    const text = '<img src="../.clipshot/shot.png">\n';
+    const document = open(`  <div>\n    ${text}    code\n`);
+
+    await undoPaste(traceOf({ text }), ask);
+
+    expect(document.getText()).toBe('  <div>\n    code\n');
+  });
+
+  it('finds a text whose line ends the document has changed', async () => {
+    const text = '<figure>\r\n<img src="../.clipshot/shot.png">\r\n</figure>';
+    const document = open('Title\n\nend');
+    const trace = traceOf({ text });
+    change(document, [6, 6, text.replaceAll('\r\n', '\n')]);
+
+    expect(await undoPaste(trace, ask)).toBeUndefined();
+
+    expect(document.getText()).toBe('Title\n\nend');
+    expect(deleted()).toEqual(['shot.png']);
+  });
+
+  it('keeps an image that is mentioned by the time it gets there', async () => {
+    const text = `${linkTo('a.png')}\n${linkTo('b.png')}`;
+    const { document, trace } = paste('||', text);
+    remove.mockImplementationOnce(async () => {
+      document.setText(`See ${linkTo('b.png')}`);
+    });
+
+    const leftover = await undoPaste(
+      { ...trace, saved: [savedAs('a.png'), savedAs('b.png')] },
+      ask
+    );
+
+    expect(leftover).toContain('./.clipshot/b.png was kept');
+    expect(deleted()).toEqual(['a.png']);
   });
 
   it('opens a document that has been closed', async () => {
@@ -332,6 +399,22 @@ describe('undoPaste', () => {
       );
 
       expect(deleted()).toEqual(['shot.png', 'shot.png!']);
+    });
+
+    it('goes on after an image that it leaves, and says which one that is', async () => {
+      const names = ['a.png', 'b.png', 'c.png'];
+      const { trace } = paste('||', names.map(linkTo).join('\n'));
+      readFile.mockImplementation(async (uri: vscode.Uri) =>
+        uri.path.endsWith('c.png') ? SAVED : Buffer.from('edited')
+      );
+
+      const undoing = undoPaste({ ...trace, saved: names.map(savedAs) }, ask);
+
+      const error = await undoing.catch((reason: unknown) => reason);
+      expect(error).toMatchObject({
+        userMessage: expect.stringMatching(/a\.png has been changed.*b\.png has been changed/s) as string,
+      });
+      expect(deleted()).toEqual(['a.png', 'b.png', 'c.png', 'c.png!']);
     });
 
     it('keeps one that has been changed since', async () => {
