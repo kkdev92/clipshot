@@ -5,16 +5,14 @@ name: Apple silicon
 # load the binary of sharp for that processor. This does, when something that
 # decides which binary is packaged, or how, has changed.
 #
+# Most changes of the lockfile leave sharp alone, so a job on Linux looks first,
+# and asks for a Mac only if there is a reason. main has no run of its own: a
+# branch has to be up to date before it is merged, so what a merge puts there is
+# what was loaded here.
+#
 # It is not a required check: without a runner it is cancelled after 15 minutes.
 # Run it again then, and read it before a release that has a new sharp.
 on:
-  push:
-    branches: [main]
-    paths:
-      - package-lock.json
-      - scripts/**
-      - .vscodeignore
-      - .github/workflows/apple-silicon.yml
   pull_request:
     branches: [main]
     paths:
@@ -32,8 +30,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: look for changes to sharp
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      # A manual run always loads the package
+      found: ${{ github.event_name != 'pull_request' || steps.compare.outputs.found }}
+    steps:
+      # The merge commit of the pull request, with main as its first parent
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Compare with main
+        id: compare
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff HEAD^1 HEAD -- package-lock.json | grep -E '^[-+].*(sharp|@img/)' ||
+            ! git diff --stat --exit-code HEAD^1 HEAD -- scripts .vscodeignore .github/workflows/apple-silicon.yml
+          then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
   package:
     name: package (darwin-arm64)
+    needs: changes
+    if: needs.changes.outputs.found == 'true'
     runs-on: macos-latest
     timeout-minutes: 10
     permissions:

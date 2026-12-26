@@ -48,15 +48,6 @@ jobs:
         run: npm run typecheck:test
 
   # The unit tests and the ones in test/integration, in one run.
-  #
-  # macOS is an Intel runner. GitHub is often short of Apple silicon ones: a job
-  # waits for 15 minutes, and is then cancelled without having run. Nothing in
-  # these tests depends on the processor, apart from sharp, which
-  # apple-silicon.yml covers.
-  #
-  # This is the only job that needs a Mac, because an Intel one can be late as
-  # well. So it also builds the package for Intel Macs, the way the build job
-  # does on Linux, and loads it where its own binary of sharp can run.
   unit-test:
     name: unit-test (${{ matrix.name }})
     needs: lint
@@ -68,10 +59,40 @@ jobs:
             os: ubuntu-latest
           - name: Windows
             os: windows-latest
-          - name: macOS
-            os: macos-15-intel
-            package: darwin-x64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          check-latest: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the tests with coverage
+        run: npm run test:coverage
+
+  # The same tests on a Mac. GitHub is often short of them: a job waits for 15
+  # minutes, and is then cancelled without having run. That is rare for an Intel
+  # one, and common for Apple silicon. Nothing in these tests depends on the
+  # processor, apart from sharp, which apple-silicon.yml covers.
+  #
+  # It runs for pull requests only. A branch has to be up to date before it is
+  # merged, so what a merge puts on main is what was tested here.
+  #
+  # This is the only job that needs a Mac, because an Intel one can be late as
+  # well. So it also builds the package for Intel Macs, the way the build job
+  # does on Linux, and loads it where its own binary of sharp can run.
+  unit-test-macos:
+    name: unit-test (macOS)
+    if: github.event_name == 'pull_request'
+    needs: lint
+    runs-on: macos-15-intel
     timeout-minutes: 10
     permissions:
       contents: read
@@ -91,20 +112,16 @@ jobs:
 
       # The binary of the lockfile, rather than the one of npm ci
       - name: Fetch the sharp binary from the lockfile
-        if: matrix.package
-        run: node scripts/fetch-cross-sharp.mjs ${{ matrix.package }}
+        run: node scripts/fetch-cross-sharp.mjs darwin-x64
 
       - name: Build
-        if: matrix.package
         run: npm run bundle:prod
 
       - name: Package extension
-        if: matrix.package
-        run: npx @vscode/vsce package --target ${{ matrix.package }}
+        run: npx @vscode/vsce package --target darwin-x64
 
       - name: Verify VSIX dependencies
-        if: matrix.package
-        run: node scripts/verify-vsix.mjs ${{ matrix.package }}
+        run: node scripts/verify-vsix.mjs darwin-x64
 
   build:
     name: build (${{ matrix.target }})
