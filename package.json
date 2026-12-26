@@ -18,7 +18,7 @@
     "url": "https://github.com/kkdev92/clipshot/issues"
   },
   "engines": {
-    "node": ">=22.12.0",
+    "node": ">=24.5.0",
     "vscode": "^1.147.0"
   },
   "categories": [
@@ -504,7 +504,7 @@
     "@eslint/js": "^10.0.1",
     "@kkdev92/vscode-ext-kit": "^7.10.0",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^22.20.8",
+    "@types/node": "^24.19.5",
     "@types/vscode": "~1.146.0",
     "@vitest/coverage-v8": "^5.1.2",
     "@vscode/test-electron": "^3.1.0",
@@ -521,9 +521,11 @@
     "vitest": "^5.0.0"
   },
   "dependencies": {
+    "@img/sharp-wasm32": "^0.35.6",
     "sharp": "^0.35.6"
   },
   "bundleDependencies": [
+    "@img/sharp-wasm32",
     "sharp"
   ]
 }

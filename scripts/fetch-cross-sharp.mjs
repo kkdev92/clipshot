@@ -15,11 +15,10 @@
  *   and `process.platform` for the install, which is ambient rather than
  *   per-package. Installing an arm64 binary replaced the bundler's own x64 one,
  *   and the packaging step re-bundles through `vscode:prepublish`, so
- *   reordering does not help. That is why this repository is still on Node 22
- *   while everything else moved to 24.
- * - Under npm 10, which Node 22 ships, it did not prune the tree either — so
- *   the host's own binary stayed and went into the VSIX. See the note on the
- *   prune below; that is a shipping bug this replaces, not a risk it adds.
+ *   reordering does not help.
+ * - Under npm 10 it did not prune the tree either — so the host's own binary
+ *   stayed and went into the VSIX. See the note on the prune below; that is a
+ *   shipping bug this replaces, not a risk it adds.
  * - It re-resolved from the registry, so what landed was pinned by version but
  *   not by content.
  *

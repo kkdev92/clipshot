@@ -32,8 +32,8 @@ The following development and verification requirements apply when preparing pro
 
 ### Prerequisites
 
-- Node.js 22.12 or later (what CI builds on)
-- npm 10.x or later
+- Node.js 24.5 or later (CI builds on the newest 24)
+- npm 11, which comes with it
 - VS Code 1.147.0 or later — the minimum the extension declares
 - Git
 
