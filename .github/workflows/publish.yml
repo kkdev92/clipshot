@@ -49,18 +49,20 @@ jobs:
           # Native builds
           - os: ubuntu-latest
             target: linux-x64
-          - os: macos-15-intel
-            target: darwin-x64
           - os: windows-latest
             target: win32-x64
-          # Cross-platform builds. The one for Apple silicon is among them so that
-          # a release does not wait for a runner of that kind, which GitHub is
-          # often short of. The package is the same, byte for byte.
+          # Cross-platform builds. The two for macOS are among them so that a
+          # release does not wait for a Mac, which GitHub is often short of. The
+          # packages are the same, byte for byte, and ci.yml and apple-silicon.yml
+          # load them on a Mac.
           - os: ubuntu-latest
             target: linux-arm64
             cross: true
           - os: windows-latest
             target: win32-arm64
+            cross: true
+          - os: ubuntu-latest
+            target: darwin-x64
             cross: true
           - os: ubuntu-latest
             target: darwin-arm64

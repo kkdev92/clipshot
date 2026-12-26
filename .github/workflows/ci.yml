@@ -53,6 +53,10 @@ jobs:
   # waits for 15 minutes, and is then cancelled without having run. Nothing in
   # these tests depends on the processor, apart from sharp, which
   # apple-silicon.yml covers.
+  #
+  # This is the only job that needs a Mac, because an Intel one can be late as
+  # well. So it also builds the package for Intel Macs, the way the build job
+  # does on Linux, and loads it where its own binary of sharp can run.
   unit-test:
     name: unit-test (${{ matrix.name }})
     needs: lint
@@ -66,6 +70,7 @@ jobs:
             os: windows-latest
           - name: macOS
             os: macos-15-intel
+            package: darwin-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:
@@ -84,6 +89,23 @@ jobs:
       - name: Run the tests with coverage
         run: npm run test:coverage
 
+      # The binary of the lockfile, rather than the one of npm ci
+      - name: Fetch the sharp binary from the lockfile
+        if: matrix.package
+        run: node scripts/fetch-cross-sharp.mjs ${{ matrix.package }}
+
+      - name: Build
+        if: matrix.package
+        run: npm run bundle:prod
+
+      - name: Package extension
+        if: matrix.package
+        run: npx @vscode/vsce package --target ${{ matrix.package }}
+
+      - name: Verify VSIX dependencies
+        if: matrix.package
+        run: node scripts/verify-vsix.mjs ${{ matrix.package }}
+
   build:
     name: build (${{ matrix.target }})
     needs: lint
@@ -94,8 +116,6 @@ jobs:
           # Native builds (npm ci installs the matching binary)
           - os: ubuntu-latest
             target: linux-x64
-          - os: macos-15-intel
-            target: darwin-x64
           - os: windows-latest
             target: win32-x64
           # Cross-platform builds (binary comes from the lockfile)
@@ -104,6 +124,9 @@ jobs:
             cross: true
           - os: windows-latest
             target: win32-arm64
+            cross: true
+          - os: ubuntu-latest
+            target: darwin-x64
             cross: true
           - os: ubuntu-latest
             target: darwin-arm64
