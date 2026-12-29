@@ -1,6 +1,8 @@
 # ClipShot project guide
 
-Start here before taking action in this project. Read the section for your task: [reporting a problem](#reporting-a-problem), [verifying a change](#verifying-a-change), [development instructions](#development-instructions), or [security and private reports](#security-and-private-reports). Consult this guide again if your task changes.
+Before taking action, read the section for your task. Return here if the task changes.
+
+[Report a problem](#reporting-a-problem) · [Develop](#development-instructions) · [Verify a change](#verifying-a-change) · [Edit documentation](#editing-documentation) · [Report privately](#security-and-private-reports)
 
 ## Reporting a problem
 
@@ -23,6 +25,12 @@ Use the rows that apply to your change when preparing a merge candidate.
 | Capture output | Use a non-sensitive clipboard example and record the output format and observed result. |
 
 See the [shared contribution guidelines](https://github.com/kkdev92/.github/blob/main/CONTRIBUTING.md) for the two pull request options.
+
+## Editing documentation
+
+Update the [document format table](docs/documents.md) for new languages. For paste behavior, check the editor, integrated terminal and remote window separately. Keep the [settings reference](docs/configuration.md) aligned with the manifest.
+
+Keep the first working example in the README easy to find. Put detailed settings, edge cases and diagnostics in the relevant guide. When a page moves, check links from package descriptions and other guides as well as the README.
 
 ## Development instructions
 
@@ -192,7 +200,7 @@ To add support for a new platform:
 2. Name the languages that use it by default in `FORMAT_OF_LANGUAGE` there
 3. Add the languages to the `when` clause of the entry in `editor/context` in `package.json`, and the format to `clipshot.insert.format`, with its description in both languages
 4. Add cases to `test/document/`, among them a path with a space, and an alternative text with the characters that end it
-5. Update the table in the README
+5. Update the table in [Document formats](docs/documents.md)
 
 ## License
 
