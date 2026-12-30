@@ -14,8 +14,22 @@ export type DetectedFormat = SavedFormat | 'tiff';
 const TIFF_SIGNATURES = [Buffer.from('II*\0', 'latin1'), Buffer.from('MM\0*', 'latin1')];
 const ICO_SIGNATURE = Buffer.from([0x00, 0x00, 0x01, 0x00]);
 
-/** How much of a text file is looked at for the `<svg` tag. */
-const SVG_SAMPLE_BYTES = 4096;
+const BYTE_ORDER_MARK = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/** What XML has for white space: space, tab, line feed and carriage return. */
+const WHITE_SPACE: ReadonlySet<number | undefined> = new Set([0x20, 0x09, 0x0a, 0x0d]);
+
+/** What can come before the first tag of an XML file, by how it begins and ends. */
+const BEFORE_FIRST_TAG = [
+  ['<?', '?>'],
+  ['<!--', '-->'],
+] as const;
+
+/** The first tag of an SVG image, or its doctype, which has the name of that tag in it. */
+const SVG_TAG = /^<(?:!DOCTYPE\s+)?(?:[\w.-]+:)?svg[\s/>[]/i;
+
+/** As much as it takes to know that tag. */
+const TAG_BYTES = 200;
 
 function startsWith(buffer: Buffer, signature: Buffer): boolean {
   return buffer.subarray(0, signature.length).equals(signature);
@@ -25,10 +39,29 @@ function hasText(buffer: Buffer, text: string, offset = 0): boolean {
   return buffer.toString('latin1', offset, offset + text.length) === text;
 }
 
-/** An XML declaration, comments and a doctype can all come before the tag. */
+/**
+ * Whether a file is an SVG image
+ *
+ * The first tag tells. An XML declaration and comments can come before it, and
+ * nothing limits their length: some drawings begin with a whole license.
+ */
 function isSvg(buffer: Buffer): boolean {
-  const sample = buffer.toString('utf8', 0, SVG_SAMPLE_BYTES).replace(/^\uFEFF/, '').trimStart();
-  return sample.startsWith('<') && /<svg[\s>]/i.test(sample);
+  let at = startsWith(buffer, BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0;
+  for (;;) {
+    while (WHITE_SPACE.has(buffer[at])) {
+      at += 1;
+    }
+    const skipped = BEFORE_FIRST_TAG.find(([start]) => hasText(buffer, start, at));
+    if (skipped === undefined) {
+      return SVG_TAG.test(buffer.toString('latin1', at, at + TAG_BYTES));
+    }
+    const [start, end] = skipped;
+    const found = buffer.indexOf(end, at + start.length);
+    if (found === -1) {
+      return false;
+    }
+    at = found + end.length;
+  }
 }
 
 /**

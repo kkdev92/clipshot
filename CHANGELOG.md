@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A long file name that has no room left for the whole sequence number still
   leads to a free name. Saving failed there once about a hundred images had the
   name.
+- An SVG file keeps its format when a long comment, such as a license, comes before
+  the drawing. It was turned into PNG.
 
 ## [0.13.0] - 2026-12-26
 
