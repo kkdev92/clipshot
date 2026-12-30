@@ -164,18 +164,23 @@ describe('TempFileManager', () => {
   describe('scheduleCleanup', () => {
     it('should schedule cleanup after delay', async () => {
       const filePath = await manager.createSecureTempFile('.png');
-      expect(manager.getActiveFileCount()).toBe(1);
+      const cleanup = vi.spyOn(manager, 'cleanup');
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      try {
+        manager.scheduleCleanup(filePath, 50);
 
-      // Schedule with short delay for testing
-      manager.scheduleCleanup(filePath, 50);
+        vi.advanceTimersByTime(49);
+        expect(cleanup).not.toHaveBeenCalled();
+        expect(manager.getActiveFileCount()).toBe(1);
 
-      // File should still exist immediately after scheduling
-      expect(manager.getActiveFileCount()).toBe(1);
+        vi.advanceTimersByTime(1);
+        expect(cleanup).toHaveBeenCalledExactlyOnceWith(filePath);
+      } finally {
+        vi.useRealTimers();
+      }
 
-      // Wait for the actual delay
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      // After delay, file should be cleaned up
+      // Deleting a file takes as long as the disk needs, which no delay is sure to cover
+      await cleanup.mock.results[0]?.value;
       expect(manager.getActiveFileCount()).toBe(0);
     });
 
