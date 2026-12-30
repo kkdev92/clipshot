@@ -19,6 +19,7 @@ import {
 } from '../../../src/clipboard/providers/windows-provider';
 import { PNG_SIGNATURE } from '../../../src/core/constants';
 import { encodePowerShellCommand } from '../../../src/security/sanitizer';
+import { VALID_PNG_BUFFER } from '../../helpers/image-fixtures';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -179,13 +180,14 @@ describe('WindowsClipboardProvider', () => {
      * an error in a method of .NET, and not after one in a class of its own.
      */
     async function run(methods: Record<string, string> = {}): Promise<Answer> {
-      const method = (type: string, name: string): string =>
-        `public static ${type} ${name}() { ${methods[name] ?? REFUSE} }`;
-      const standIn = `Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition '
+      const method = (type: string, name: string, parameters = ''): string =>
+        `public static ${type} ${name}(${parameters}) { ${methods[name] ?? REFUSE} }`;
+      const standIn = `Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition '
         public static class FakeClipboard {
           public static int Asked;
           ${method('bool', 'ContainsText')}
           ${method('bool', 'ContainsImage')}
+          ${method('bool', 'ContainsData', 'string format')}
           ${method('object', 'GetDataObject')}
           ${method('object', 'GetImage')}
         }'`;
@@ -234,10 +236,32 @@ describe('WindowsClipboardProvider', () => {
       const { code, stdout } = await run({
         ContainsText: `if (++Asked < 4) ${REFUSE} return true;`,
         ContainsImage: 'return false;',
+        ContainsData: 'return false;',
       });
 
       expect(stdout.trim()).toBe('::RESULT::False,True,');
       expect(code).toBe(0);
+    });
+
+    it('should take PNG data that no bitmap comes with', async () => {
+      if (process.platform !== 'win32') {
+        return;
+      }
+
+      const { code, stdout, image } = await run({
+        ContainsText: 'return false;',
+        ContainsImage: 'return false;',
+        ContainsData: 'return format == "PNG";',
+        GetDataObject: `
+          var data = new System.Windows.Forms.DataObject();
+          data.SetData("PNG", false, new System.IO.MemoryStream(
+            System.Convert.FromBase64String("${VALID_PNG_BUFFER.toString('base64')}")));
+          return data;`,
+      });
+
+      expect(stdout.trim()).toMatch(/^::RESULT::True,False,/);
+      expect(code).toBe(0);
+      expect(image.equals(VALID_PNG_BUFFER)).toBe(true);
     });
 
     it('should take the image the other way when its PNG data is refused', async () => {
