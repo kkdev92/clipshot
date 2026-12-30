@@ -157,6 +157,45 @@ describe('PathGenerator', () => {
     });
   });
 
+  describe('generateFileNames at the length limit', () => {
+    const now = new Date(2026, 0, 2, 3, 4, 5);
+    const names = (pattern: string, count: number, digits?: number): string[] => {
+      const nameFor = generator.generateFileNames(pattern, 'png', now, digits);
+      return Array.from({ length: count }, (_, attempt) => nameFor(attempt));
+    };
+
+    it.each([
+      ['no digit of the number fits', 200],
+      ['one digit fits', 199],
+      ['two digits fit', 198],
+      ['the number fits up to 999', 197],
+      ['every number fits', 190],
+    ])('should give a different name for every attempt where %s', (_case, length) => {
+      const tried = names(`${'a'.repeat(length)}${'${seq3}'}`, 2500);
+
+      expect(new Set(tried).size).toBe(tried.length);
+      expect(Math.max(...tried.map((name) => Buffer.byteLength(name)))).toBeLessThanOrEqual(255);
+    });
+
+    it('should not depend on where in the name the number is', () => {
+      for (const pattern of [
+        `${'あ'.repeat(66)}${'${seq3}'}`,
+        `${'a'.repeat(150)}${'${seq3}'}${'b'.repeat(60)}`,
+        `${'${seq3}'}${'a'.repeat(300)}`,
+        `${'a'.repeat(196)}${'${seq3}'}-${'${seq3}'}`,
+      ]) {
+        const tried = names(pattern, 1200);
+        expect(new Set(tried).size, pattern).toBe(tried.length);
+      }
+    });
+
+    it('should keep the numbers of the pattern while they fit', () => {
+      const tried = names(`${'a'.repeat(197)}${'${seq3}'}`, 3);
+
+      expect(tried.map((name) => name.slice(195))).toEqual(['aa001.png', 'aa002.png', 'aa003.png']);
+    });
+  });
+
   describe('withNameSuffix', () => {
     it('should put the number before the extension', () => {
       expect(withNameSuffix('image.png', 1)).toBe('image_1.png');

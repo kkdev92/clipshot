@@ -55,6 +55,15 @@ describe('validatePathInsideWorkspace', () => {
       ).resolves.toBe(true);
     });
 
+    it.each(['..drafts', '...', '..drafts/images', 'notes/..old'])(
+      'accepts the folder %s, whose name only begins with two dots',
+      async (folder) => {
+        await expect(
+          validatePathInsideWorkspace(path.join(workspace, folder, 'image.png'), workspace)
+        ).resolves.toBe(true);
+      }
+    );
+
     // A workspace opened through a link (a symlinked home directory, macOS's
     // /var, an 8.3 short name on Windows) resolves to a different string than
     // the path the caller builds from it. The check has to compare real paths
