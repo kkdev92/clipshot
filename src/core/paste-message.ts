@@ -20,20 +20,41 @@ export function describePaste(result: PasteResult): string | undefined {
   const [image] = saved;
 
   if (image === undefined) {
-    return linked.length === 0 ? undefined : vscode.l10n.t('Linked to {0}', nameOf(linked));
+    if (linked.length === 0) {
+      return undefined;
+    }
+    return result.destination === 'clipboard'
+      ? vscode.l10n.t('Link copied - press {0} to paste: {1}', KEYS.PASTE, nameOf(linked))
+      : vscode.l10n.t('Linked to {0}', nameOf(linked));
   }
   const names = nameOf(saved);
 
   switch (result.destination) {
     case 'clipboard':
       // Nothing received the path, so the message has to say what to do next.
-      return saved.length === 1
-        ? vscode.l10n.t('Image saved! Path copied - press {0} to paste: {1}', KEYS.PASTE, names)
-        : vscode.l10n.t(
+      if (saved.length === 1) {
+        return linked.length === 0
+          ? vscode.l10n.t('Image saved! Path copied - press {0} to paste: {1}', KEYS.PASTE, names)
+          : vscode.l10n.t(
+              'Image saved! Path copied - press {0} to paste: {1}, linked to {2} more',
+              KEYS.PASTE,
+              names,
+              linked.length
+            );
+      }
+      return linked.length === 0
+        ? vscode.l10n.t(
             '{0} images saved! Path copied - press {1} to paste: {2}',
             saved.length,
             KEYS.PASTE,
             names
+          )
+        : vscode.l10n.t(
+            '{0} images saved! Path copied - press {1} to paste: {2}, linked to {3} more',
+            saved.length,
+            KEYS.PASTE,
+            names,
+            linked.length
           );
     case 'terminal':
       // Worth naming: the path was typed rather than run, and the cursor is

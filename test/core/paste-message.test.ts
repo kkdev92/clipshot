@@ -35,6 +35,15 @@ describe('describePaste', () => {
     expect(describePaste({ success: true, saved: savedImages, linked, destination: 'editor' })).toBe(expected);
   });
 
+  it.each([
+    ['only an image that was there', [], [file('a.png')], `Link copied - press ${KEYS} to paste: ./a.png`],
+    ['images that were there', [], [file('a.png'), file('b.png')], `Link copied - press ${KEYS} to paste: ./a.png and 1 more`],
+    ['a new one and one that was there', [saved('1.png')], [file('a.png')], `Image saved! Path copied - press ${KEYS} to paste: ./1.png, linked to 1 more`],
+    ['two new ones and two that were there', [saved('1.png'), saved('2.png')], [file('a.png'), file('b.png')], `2 images saved! Path copied - press ${KEYS} to paste: ./1.png and 1 more, linked to 2 more`],
+  ])('says so when the links went to the clipboard: %s', (_name, savedImages, linked, expected) => {
+    expect(describePaste({ success: true, saved: savedImages, linked, destination: 'clipboard' })).toBe(expected);
+  });
+
   it('says which keys to press when the path is on the clipboard', () => {
     expect(describePaste({ success: true, saved: [saved('1.png')], destination: 'clipboard' })).toBe(
       `Image saved! Path copied - press ${KEYS} to paste: ./1.png`
