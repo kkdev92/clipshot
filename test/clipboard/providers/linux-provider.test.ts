@@ -11,6 +11,7 @@ const execAsync = promisify(exec);
 
 // Import the provider class
 import { LinuxClipboardProvider } from '../../../src/clipboard/providers/linux-provider';
+import { ClipboardManager } from '../../../src/clipboard/clipboard-manager';
 
 describe('LinuxClipboardProvider', () => {
   let provider: LinuxClipboardProvider;
@@ -115,7 +116,8 @@ describe('LinuxClipboardProvider', () => {
         return;
       }
 
-      const result = await provider.hasImage();
+      // Through the manager, which has an answer for a computer without a display
+      const result = await new ClipboardManager(provider).hasImage();
       expect(typeof result).toBe('boolean');
     });
 
@@ -125,7 +127,7 @@ describe('LinuxClipboardProvider', () => {
       }
 
       // If no tool is available, hasImage should return false
-      const result = await provider.hasImage();
+      const result = await new ClipboardManager(provider).hasImage();
       // Can't guarantee false without mocking, just verify it doesn't throw
       expect(typeof result).toBe('boolean');
     });

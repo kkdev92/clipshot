@@ -1,8 +1,8 @@
 /**
  * Linux clipboard tool discovery, when the tool is installed after a paste
  *
- * child_process is mocked, so this runs on every platform: `which` fails for
- * every tool until xclip is "installed".
+ * child_process is mocked, so this runs on every platform: the shell finds no
+ * tool until xclip is "installed".
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -29,7 +29,7 @@ describe('LinuxClipboardProvider tool discovery', () => {
     vi.stubEnv('WAYLAND_DISPLAY', '');
     let installed = false;
     vi.mocked(exec).mockImplementation(((command: string, _options: unknown, callback: ExecCallback) => {
-      if (installed && command === 'which xclip') {
+      if (installed && command === 'command -v xclip') {
         callback(null, { stdout: '/usr/bin/xclip\n', stderr: '' });
       } else {
         callback(new Error(`${command}: not found`));

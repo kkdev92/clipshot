@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux and macOS, ClipShot says when the clipboard tool failed, did not answer
+  in time or gave no data. It used to say that there is no image.
+- On Linux, a clipboard tool is also found where the `which` command is not
+  installed.
+
 ## [0.13.0] - 2026-12-26
 
 **Every document gets a reference of its own kind, images go into the folders you
