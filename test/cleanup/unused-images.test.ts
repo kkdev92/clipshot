@@ -118,6 +118,16 @@ describe('findUnusedImages', () => {
   it.each([
     ['${documentRelativeDirName}/images', ['images/a.png', 'docs/x/images/a.png'], ['docs/a.png']],
     ['${documentRelativeDirName}/../images', ['images/a.png', 'docs/images/a.png'], ['docs/a.png']],
+    [
+      'shots/of-${documentRelativeDirName}',
+      ['shots/of-/a.png', 'shots/of-docs/a.png', 'shots/of-docs/x/y/a.png'],
+      ['shots/a.png', 'shots/docs/x/a.png', 'of-docs/a.png'],
+    ],
+    [
+      '${documentRelativeDirName}-${yyyy}/shots',
+      ['docs-2026/shots/a.png', 'docs/x-2026/shots/a.png'],
+      ['docs/shots/a.png', 'docs-2026/a.png', 'docs-2026/x/shots/b/a.png'],
+    ],
     ['docs/../${yyyy}/shots', ['2026/shots/a.png'], ['docs/2026/shots/a.png', 'shots/a.png']],
     ['../${yyyy}', [], ['2026/a.png']],
     ['assets/${documentBaseName}', ['assets/a.png', 'assets/guide/a.png'], ['assets/x/y/a.png']],

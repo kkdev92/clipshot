@@ -64,8 +64,11 @@ const NOT_TEXT = new RegExp(
   'i'
 );
 
-/** The part of a save directory that stands for more than one folder. */
-const DOCUMENT_FOLDER = '${documentRelativeDirName}';
+/** The variable of a save directory that stands for any number of folders. */
+const DOCUMENT_FOLDER_NAME = 'documentRelativeDirName';
+
+/** A part of a save directory with nothing but that variable in it. */
+const DOCUMENT_FOLDER = `\${${DOCUMENT_FOLDER_NAME}}`;
 
 const TIME: ReadonlySet<string> = new Set(TIME_VARIABLES);
 
@@ -232,6 +235,9 @@ function toPattern(part: string): string {
       // Text and the names of variables take turns
       if (index % 2 === 0) {
         return escapeRegExp(piece);
+      }
+      if (piece === DOCUMENT_FOLDER_NAME) {
+        return '.*';
       }
       return TIME.has(piece) ? `\\d{${piece.length}}` : '[^/]*';
     })
