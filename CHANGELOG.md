@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   than `${documentRelativeDirName}` in the name of a folder, as in
   `shots/of-${documentRelativeDirName}`. It missed the ones of documents that are two
   folders down or more.
+- When a paste of image files that are in the workspace already ends up on the
+  clipboard, because you had left the document, the notification says so and names
+  the keys to press. It said that the document was linked to them.
 
 ## [0.13.0] - 2026-12-26
 
