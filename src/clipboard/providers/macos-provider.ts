@@ -187,7 +187,7 @@ export class MacOSClipboardProvider extends BaseClipboardProvider {
       const [saveResult, hasTextStr] = stdout.trim().split(',');
       const hasText = hasTextStr === 'true';
 
-      if (saveResult !== 'saved') {
+      if (saveResult === 'none') {
         return {
           hasImage: false,
           hasText,
@@ -195,13 +195,11 @@ export class MacOSClipboardProvider extends BaseClipboardProvider {
         };
       }
 
+      // The file is there before the script starts, and the script does not
+      // notice when it cannot write to it
       const buffer = await fs.readFile(this.currentTempFile);
-      if (buffer.length === 0) {
-        return {
-          hasImage: false,
-          hasText,
-          imageBuffer: null,
-        };
+      if (saveResult !== 'saved' || buffer.length === 0) {
+        throw new Error('osascript did not save the image');
       }
 
       return {
