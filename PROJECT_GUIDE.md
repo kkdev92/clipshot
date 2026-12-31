@@ -260,7 +260,7 @@ execFile('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded]);
 const realRoot = await fs.realpath(workspaceRoot);
 const realTarget = await resolveExistingPrefix(targetPath, workspaceRoot);
 const relative = path.relative(realRoot, realTarget);
-if (relative.startsWith('..') || path.isAbsolute(relative)) {
+if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
   throw new PathValidationError('Path is outside the workspace');
 }
 ```

@@ -159,15 +159,19 @@ export class PathGenerator {
       return (attempt) => (attempt === 0 ? name : withNameSuffix(name, attempt));
     }
 
-    const first = finish(sequence.withNumber(sequence.start));
+    const nameFor = (n: number): string => finish(sequence.withNumber(n));
+    const first = nameFor(sequence.start);
     return (attempt) => {
       if (attempt === 0) {
         return first;
       }
-      const next = finish(sequence.withNumber(sequence.start + attempt));
-      // A pattern long enough to lose the number to the length limit gives the
-      // same name for every number
-      return next === first ? withNameSuffix(first, attempt) : next;
+      const n = sequence.start + attempt;
+      const next = nameFor(n);
+      // The length limit can cut off the number, or the end of it, and numbers
+      // that differ in what is cut give the same name. The last digit is the
+      // first to go: it is there if another one in its place changes the name.
+      const other = nameFor(n % 10 === 9 ? n - 1 : n + 1);
+      return next === other ? withNameSuffix(first, attempt) : next;
     };
   }
 

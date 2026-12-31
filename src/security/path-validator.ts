@@ -37,8 +37,8 @@ export async function validatePathInsideWorkspace(
     // Calculate relative path
     const relative = path.relative(normalizedWorkspace, normalizedTarget);
 
-    // Check if path escapes workspace
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    // Check if path escapes workspace. A name can begin with two dots as well.
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new PathValidationError(
         `Path '${targetPath}' is outside workspace`,
         vscode.l10n.t('Path is outside the workspace')
