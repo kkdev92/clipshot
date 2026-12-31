@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in time or gave no data. It used to say that there is no image.
 - On Linux, a clipboard tool is also found where the `which` command is not
   installed.
+- On Windows, an image that a program copies as PNG data alone, without a bitmap,
+  can be pasted into the terminal. ClipShot said that there is no image.
 - An image can be saved into a folder whose name begins with two dots, such as
   `..drafts`. It was refused as a folder outside the workspace.
 - A long file name that has no room left for the whole sequence number still

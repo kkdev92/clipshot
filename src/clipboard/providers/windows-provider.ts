@@ -66,8 +66,9 @@ for ($attempt = 1; ; $attempt++) {
     }
 }
 
-# Early exit if no image in clipboard
-if (-not $clipboard::ContainsImage()) {
+# Early exit if no image in clipboard. ContainsImage() knows a bitmap only, and
+# a program can put the PNG data there without one.
+if (-not ($clipboard::ContainsImage() -or $clipboard::ContainsData("PNG"))) {
     "::RESULT::False,$hasText,"
     return
 }
