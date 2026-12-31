@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name.
 - An SVG file keeps its format when a long comment, such as a license, comes before
   the drawing. It was turned into PNG.
+- **ClipShot: Find Unused Images** finds the images of a save directory that has more
+  than `${documentRelativeDirName}` in the name of a folder, as in
+  `shots/of-${documentRelativeDirName}`. It missed the ones of documents that are two
+  folders down or more.
 
 ## [0.13.0] - 2026-12-26
 
